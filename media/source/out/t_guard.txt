@@ -1,0 +1,7 @@
+# AI 尝试通过 Bash 执行审批命令
+⛔ vibe.py approve / reopen 以及写入 "status: Approved" 的命令只能由人类在终端执行。
+→ exit 2  已拦截
+
+# AI 尝试用 Edit 把 PRD-001 状态改为已批准
+⛔ 审批权在人：Agent 不能把文档改为 Approved 或修改 approvers。请把文档状态改为 InReview，并提示人类执行：python3 scripts/vibe.py approve <ID> --by <姓名>
+→ exit 2  已拦截

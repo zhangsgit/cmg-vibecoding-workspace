@@ -1,0 +1,32 @@
+# 代码仓库清单（multi-repo 拓扑使用）
+# 本地工作区约定：所有仓库与控制面仓库同级，互不嵌套。
+#
+# workspace/
+# ├── my-project-hub/        # 本控制面仓库
+# ├── my-project-frontend/
+# └── my-project-backend/
+
+repositories:
+  frontend:
+    name: my-project-frontend
+    url: git@github.com:your-org/my-project-frontend.git
+    default_branch: main
+    local_path: ../my-project-frontend
+    owner_agent: frontend-dev
+    stack: "待填写，如 React 18 + TypeScript + Vite"
+
+  backend:
+    name: my-project-backend
+    url: git@github.com:your-org/my-project-backend.git
+    default_branch: main
+    local_path: ../my-project-backend
+    owner_agent: backend-dev
+    stack: "待填写，如 Java 17 + Spring Boot 3 + MySQL 8"
+
+  qa:
+    name: my-project-qa
+    url: git@github.com:your-org/my-project-qa.git
+    default_branch: main
+    local_path: ../my-project-qa
+    owner_agent: qa
+    optional: true             # 初期可把测试资产放在控制面 docs/testing 下

@@ -1,0 +1,7 @@
+$ python3 scripts/vibe.py new TRD --title 请假申请技术方案 --refs PRD-001
+已创建：docs/trd/TRD-001.md
+$ python3 scripts/vibe.py gate TRD-001
+❌ TRD-001 门禁未通过：
+  - 上游文档 PRD-001 状态为 InReview，需先 Approved
+  - PRD-001/FR-002 没有被任何设计项（TD）覆盖
+  - PRD-001/FR-003 没有被任何设计项（TD）覆盖

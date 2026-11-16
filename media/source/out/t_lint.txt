@@ -1,0 +1,2 @@
+$ python3 scripts/vibe.py lint
+lint：通过

@@ -1,0 +1,331 @@
+"""vibe.py 单元测试：python3 -m unittest discover tests -v"""
+import importlib.util
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("vibe", ROOT / "scripts" / "vibe.py")
+vibe = importlib.util.module_from_spec(spec)
+sys.modules["vibe"] = vibe
+spec.loader.exec_module(vibe)
+
+
+def fm(**kw):
+    lines = ["---"]
+    for k, v in kw.items():
+        if isinstance(v, list):
+            v = "[" + ", ".join(v) + "]"
+        lines.append(f"{k}: {v}")
+    lines.append("---")
+    return "\n".join(lines) + "\n"
+
+
+PRD_BODY = """
+# PRD
+## 1. 背景与目标
+## 2. 角色与场景
+## 3. 功能范围
+## 4. 功能需求
+### FR-001：数据来源配置
+### FR-002：历史兼容
+## 5. 业务规则
+## 6. 异常与边界
+## 7. 验收标准
+#### AC-001（FR-001）：默认
+#### AC-002（FR-002）：兼容
+## 8. 非功能需求
+## 9. 依赖与风险
+## 10. 待确认事项
+| 编号 | 问题 | 负责人 | 状态 | 结论 |
+|---|---|---|---|---|
+{tbd}
+"""
+
+TRD_SECTIONS = ["设计目标", "现状分析", "影响范围", "总体设计", "详细设计", "接口契约", "数据设计",
+                "异常处理", "兼容性", "安全设计", "测试设计", "发布与回滚", "需求追踪", "备选方案", "待确认事项"]
+
+
+def trd_body(tds):
+    parts = [f"## {s}" for s in TRD_SECTIONS]
+    detail = "\n".join(f"### {td}：设计\n关联需求：{frs}\n" for td, frs in tds)
+    idx = parts.index("## 详细设计")
+    parts.insert(idx + 1, detail)
+    return "\n".join(parts) + "\n"
+
+
+TASK_BODY = "\n".join(f"## {s}" for s in ["目标", "输入文档", "范围", "验收标准", "依赖", "进展记录", "阻塞", "实现报告"]) + "\n"
+
+
+def test_body(rows):
+    head = "## 测试范围\n## 测试策略\n## 测试用例\n| 用例 | 需求 | 场景 | 步骤 | 预期 | 结果 |\n|---|---|---|---|---|---|\n"
+    return head + "\n".join(rows) + "\n## 测试结果\n## 结论\n"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        (self.tmp / "config").mkdir()
+        (self.tmp / "config" / "project.yaml").write_text("project: demo\n", encoding="utf-8")
+        (self.tmp / "config" / "repositories.yaml").write_text(
+            "repositories:\n  backend:\n    name: demo-backend\n  frontend:\n    name: demo-frontend\n", encoding="utf-8")
+        shutil.copytree(ROOT / "templates", self.tmp / "templates")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def write(self, rel, text):
+        p = self.tmp / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def prd(self, status="Approved", approvers=("张三",), tbd=""):
+        return self.write("docs/prd/PRD-001.md", fm(id="PRD-001", title="栏目", type="PRD", status=status,
+                                                    owner="product", approvers=list(approvers), refs=[],
+                                                    updated="2026-11-16") + PRD_BODY.format(tbd=tbd))
+
+    def trd(self, status="Draft", tds=(("TD-001-01", "FR-001"), ("TD-001-02", "FR-002")), approvers=()):
+        return self.write("docs/trd/TRD-001.md", fm(id="TRD-001", title="栏目方案", type="TRD", status=status,
+                                                    owner="architect", approvers=list(approvers), refs=["PRD-001"],
+                                                    updated="2026-11-16") + trd_body(tds))
+
+
+class FrontMatterTest(unittest.TestCase):
+    def test_parse_scalars_lists_and_comments(self):
+        meta, body = vibe.parse_front_matter(
+            "---\nid: PRD-001\nrefs: [BRD-001, BRD-002]\napprovers: []\nstatus: Draft   # 注释\n---\n正文\n")
+        self.assertEqual(meta["id"], "PRD-001")
+        self.assertEqual(meta["refs"], ["BRD-001", "BRD-002"])
+        self.assertEqual(meta["approvers"], [])
+        self.assertEqual(meta["status"], "Draft")
+        self.assertEqual(body.strip(), "正文")
+
+    def test_missing_front_matter(self):
+        meta, body = vibe.parse_front_matter("# 标题\n")
+        self.assertEqual(meta, {})
+        self.assertEqual(body, "# 标题\n")
+
+
+class RootTest(Base):
+    def test_find_root_walks_up(self):
+        sub = self.tmp / "docs" / "prd"
+        sub.mkdir(parents=True)
+        self.assertEqual(vibe.find_root(sub), self.tmp.resolve())
+
+    def test_find_root_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(vibe.VibeError):
+                vibe.find_root(Path(d))
+
+
+class LintTest(Base):
+    def test_clean_project_has_no_issues(self):
+        self.prd()
+        self.trd()
+        self.write("docs/README.md", "# 无 front matter 的说明文件\n")
+        self.assertEqual(vibe.lint(self.tmp), [])
+
+    def test_duplicate_id(self):
+        self.prd()
+        self.write("docs/prd/PRD-001-copy.md", (self.tmp / "docs/prd/PRD-001.md").read_text(encoding="utf-8"))
+        self.assertTrue(any("重复" in i for i in vibe.lint(self.tmp)))
+
+    def test_missing_ref(self):
+        self.write("docs/trd/TRD-001.md", fm(id="TRD-001", title="x", type="TRD", status="Draft", owner="a",
+                                             refs=["PRD-009"], updated="2026-11-16") + trd_body([]))
+        self.assertTrue(any("PRD-009" in i for i in vibe.lint(self.tmp)))
+
+    def test_approved_without_approvers(self):
+        self.prd(approvers=())
+        self.assertTrue(any("approvers" in i for i in vibe.lint(self.tmp)))
+
+    def test_missing_section(self):
+        self.write("docs/adr/ADR-0001.md", fm(id="ADR-0001", title="x", type="ADR", status="Draft", owner="a",
+                                              updated="2026-11-16") + "## 背景\n## 决策\n")
+        issues = vibe.lint(self.tmp)
+        self.assertTrue(any("备选方案" in i for i in issues))
+        self.assertTrue(any("后果" in i for i in issues))
+
+    def test_fr_without_ac(self):
+        p = self.prd()
+        p.write_text(p.read_text(encoding="utf-8").replace("#### AC-002（FR-002）：兼容\n", ""), encoding="utf-8")
+        self.assertTrue(any("FR-002" in i and "AC" in i for i in vibe.lint(self.tmp)))
+
+    def test_bad_status_and_id_mismatch(self):
+        self.write("docs/prd/PRD-002.md", fm(id="PRD-003", title="x", type="PRD", status="Done", owner="a",
+                                             updated="2026-11-16") + PRD_BODY.format(tbd=""))
+        issues = vibe.lint(self.tmp)
+        self.assertTrue(any("状态" in i for i in issues))
+        self.assertTrue(any("文件名" in i for i in issues))
+
+    def test_ids_in_code_fence_ignored(self):
+        p = self.prd()
+        p.write_text(p.read_text(encoding="utf-8") + "\n```\n### FR-009：示例\n```\n", encoding="utf-8")
+        self.assertEqual(vibe.lint(self.tmp), [])
+
+
+class GateTest(Base):
+    def test_trd_gate_passes(self):
+        self.prd()
+        self.trd()
+        self.assertEqual(vibe.gate(self.tmp, "TRD-001"), [])
+
+    def test_trd_gate_fails_when_prd_not_approved(self):
+        self.prd(status="Draft", approvers=())
+        self.trd()
+        self.assertTrue(any("PRD-001" in f for f in vibe.gate(self.tmp, "TRD-001")))
+
+    def test_trd_gate_fails_on_uncovered_fr(self):
+        self.prd()
+        self.trd(tds=(("TD-001-01", "FR-001"),))
+        self.assertTrue(any("FR-002" in f for f in vibe.gate(self.tmp, "TRD-001")))
+
+    def test_gate_fails_on_open_tbd(self):
+        self.prd(status="Draft", approvers=(), tbd="| TBD-001 | 超时怎么办 | 产品 | Open | |")
+        self.assertTrue(any("TBD-001" in f for f in vibe.gate(self.tmp, "PRD-001")))
+
+    def test_closed_tbd_is_fine(self):
+        self.prd(status="Draft", approvers=(), tbd="| TBD-001 | 超时怎么办 | 产品 | Closed | 展示错误态 |")
+        self.assertEqual(vibe.gate(self.tmp, "PRD-001"), [])
+
+    def test_task_gate_requires_repo_and_covers(self):
+        self.prd()
+        self.trd(status="Approved", approvers=("李四",))
+        self.write("tasks/TASK-001.md", fm(id="TASK-001", title="t", type="TASK", status="Todo", owner="o",
+                                           refs=["TRD-001"], covers=[], track="full", repo="待填写",
+                                           updated="2026-11-16") + TASK_BODY)
+        fails = vibe.gate(self.tmp, "TASK-001")
+        self.assertTrue(any("repo" in f for f in fails))
+        self.assertTrue(any("covers" in f for f in fails))
+
+    def test_test_gate(self):
+        self.prd()
+        self.write("docs/testing/TEST-001.md", fm(id="TEST-001", title="t", type="TEST", status="Draft", owner="qa",
+                                                  refs=["PRD-001"], updated="2026-11-16")
+                   + test_body(["| TC-001 | FR-001 | a | b | c | 通过 |", "| TC-002 | FR-001 | a | b | c | 未执行 |"]))
+        fails = vibe.gate(self.tmp, "TEST-001")
+        self.assertTrue(any("FR-002" in f for f in fails))
+        self.assertTrue(any("TC-002" in f for f in fails))
+
+    def test_unknown_id(self):
+        self.assertTrue(vibe.gate(self.tmp, "PRD-404"))
+
+
+class ApproveReopenTest(Base):
+    def test_approve_sets_status_and_approver(self):
+        self.prd()
+        p = self.trd()
+        vibe.approve(self.tmp, "TRD-001", "李四")
+        meta, _ = vibe.parse_front_matter(p.read_text(encoding="utf-8"))
+        self.assertEqual(meta["status"], "Approved")
+        self.assertTrue(meta["approvers"][0].startswith("李四"))
+        self.assertEqual(vibe.lint(self.tmp), [])
+
+    def test_approve_refuses_when_gate_fails(self):
+        self.prd(status="Draft", approvers=())
+        self.trd()
+        with self.assertRaises(vibe.VibeError):
+            vibe.approve(self.tmp, "TRD-001", "李四")
+
+    def test_approve_refuses_task(self):
+        self.write("tasks/TASK-001.md", fm(id="TASK-001", title="t", type="TASK", status="Todo", owner="o",
+                                           updated="2026-11-16") + TASK_BODY)
+        with self.assertRaises(vibe.VibeError):
+            vibe.approve(self.tmp, "TASK-001", "x")
+
+    def test_reopen(self):
+        p = self.prd()
+        vibe.reopen(self.tmp, "PRD-001", "补充超时规则")
+        text = p.read_text(encoding="utf-8")
+        meta, _ = vibe.parse_front_matter(text)
+        self.assertEqual(meta["status"], "Draft")
+        self.assertEqual(meta["version"], "1.1")
+        self.assertIn("补充超时规则", text)
+
+    def test_reopen_requires_approved(self):
+        self.prd(status="Draft", approvers=())
+        with self.assertRaises(vibe.VibeError):
+            vibe.reopen(self.tmp, "PRD-001", "x")
+
+
+class NewDocTest(Base):
+    def test_new_increments_id_and_passes_lint(self):
+        p1 = vibe.new_doc(self.tmp, "PRD", "第一个需求")
+        p2 = vibe.new_doc(self.tmp, "PRD", "第二个需求", refs=["PRD-001"])
+        self.assertEqual(p1.name, "PRD-001.md")
+        self.assertEqual(p2.name, "PRD-002.md")
+        text = p2.read_text(encoding="utf-8")
+        self.assertIn("第二个需求", text)
+        self.assertNotIn("{{", text)
+        self.assertEqual(vibe.lint(self.tmp), [])
+
+    def test_new_adr_four_digits_and_trd_td_prefix(self):
+        self.assertEqual(vibe.new_doc(self.tmp, "ADR", "选型").name, "ADR-0001.md")
+        trd = vibe.new_doc(self.tmp, "TRD", "方案")
+        self.assertIn("TD-001-01", trd.read_text(encoding="utf-8"))
+
+    def test_new_lite_and_all_types_lint_clean(self):
+        for t in ["BRD", "UXD", "API", "TASK", "TEST", "BUG", "REL", "INC", "RETRO"]:
+            vibe.new_doc(self.tmp, t, f"{t} 示例")
+        vibe.new_doc(self.tmp, "PRD", "轻量", lite=True)
+        vibe.new_doc(self.tmp, "TRD", "轻量", lite=True)
+        self.assertEqual(vibe.lint(self.tmp), [])
+
+    def test_new_unknown_type(self):
+        with self.assertRaises(vibe.VibeError):
+            vibe.new_doc(self.tmp, "FOO", "x")
+
+
+class TraceStatusTest(Base):
+    def test_trace_chain_and_gaps(self):
+        self.prd()
+        self.trd(tds=(("TD-001-01", "FR-001"),))
+        self.write("tasks/TASK-001.md", fm(id="TASK-001", title="t", type="TASK", status="Done", owner="o",
+                                           refs=["TRD-001"], covers=["TD-001-01"], repo="backend",
+                                           updated="2026-11-16") + TASK_BODY)
+        self.write("docs/testing/TEST-001.md", fm(id="TEST-001", title="t", type="TEST", status="Draft", owner="qa",
+                                                  refs=["PRD-001"], updated="2026-11-16")
+                   + test_body(["| TC-001 | FR-001 | a | b | c | 通过 |"]))
+        out = vibe.trace(self.tmp)
+        row1 = next(l for l in out.splitlines() if l.startswith("| FR-001"))
+        self.assertIn("TD-001-01", row1)
+        self.assertIn("TASK-001", row1)
+        self.assertIn("TC-001", row1)
+        row2 = next(l for l in out.splitlines() if l.startswith("| FR-002"))
+        self.assertIn("无设计", row2)
+        self.assertIn("无用例", row2)
+
+    def test_same_fr_number_in_two_prds_not_mixed(self):
+        self.prd()
+        self.write("docs/prd/PRD-002.md", fm(id="PRD-002", title="另一个", type="PRD", status="Draft", owner="p",
+                                             updated="2026-11-16") + PRD_BODY.format(tbd=""))
+        self.trd(tds=(("TD-001-01", "FR-001"), ("TD-001-02", "FR-002")))
+        out = vibe.trace(self.tmp)
+        section2 = out.split("PRD-002")[1]
+        self.assertNotIn("TD-001-01", section2)
+
+    def test_status_lists_open_tbd_and_review(self):
+        self.prd(status="InReview", approvers=(), tbd="| TBD-001 | 超时怎么办 | 产品 | Open | |")
+        out = vibe.status(self.tmp, brief=True)
+        self.assertIn("TBD-001", out)
+        self.assertIn("PRD-001", out)
+
+    def test_status_empty_project(self):
+        self.assertIn("vibe-start", vibe.status(self.tmp, brief=True))
+
+
+class CliTest(Base):
+    def test_cli_outside_project_gives_clean_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            code = vibe.main(["--root", d, "lint"])
+        self.assertEqual(code, 1)
+
+    def test_cli_lint_ok(self):
+        self.assertEqual(vibe.main(["--root", str(self.tmp), "lint"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

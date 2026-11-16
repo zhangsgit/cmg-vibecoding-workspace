@@ -1,0 +1,24 @@
+# 文档校验：PR 中运行 vibe.py lint 与框架自测
+# 作为 hooks 之外的第二道防线（hooks 只在 Claude Code 内生效）
+name: docs-lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 框架自测
+        run: python3 -m unittest discover tests -v
+      - name: 文档校验
+        run: python3 scripts/vibe.py lint
+      - name: 追踪矩阵
+        run: python3 scripts/vibe.py trace >> "$GITHUB_STEP_SUMMARY"
+# 说明：lint 会拒绝"Approved 但 approvers 为空"的文档；审批的真实性由 CODEOWNERS + 分支保护保证。

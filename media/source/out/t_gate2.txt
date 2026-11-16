@@ -1,0 +1,2 @@
+$ python3 scripts/vibe.py gate PRD-001
+✅ PRD-001 门禁检查通过，可提交人工审批：python3 scripts/vibe.py approve PRD-001 --by <姓名>

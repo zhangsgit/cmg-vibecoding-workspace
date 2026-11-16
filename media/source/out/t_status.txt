@@ -1,0 +1,5 @@
+$ python3 scripts/vibe.py status
+【项目状态】
+文档：PRD InReview×1；TRD Draft×1
+待人工审批：PRD-001《员工在线请假申请与审批》
+lint：通过

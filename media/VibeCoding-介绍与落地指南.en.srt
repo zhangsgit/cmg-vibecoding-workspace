@@ -1,0 +1,223 @@
+1
+00:00:00,000 --> 00:00:08,310
+Hi everyone. This video introduces the VibeCoding AI R&D collaboration framework and how to apply it to a real business project.
+
+2
+00:00:08,460 --> 00:00:17,450
+It has two parts: what the framework is, then a full walkthrough using a small employee leave-request project.
+
+3
+00:00:17,600 --> 00:00:22,100
+Bringing AI into the whole development process often runs into these problems.
+
+4
+00:00:22,250 --> 00:00:29,880
+AIs in different roles lack shared context, read requirements differently, and meaning erodes from requirements to design to code.
+
+5
+00:00:30,030 --> 00:00:38,460
+AI invents business rules, conclusions scatter across chats, and there is no unified tracking or acceptance.
+
+6
+00:00:38,610 --> 00:00:41,290
+The framework rests on five core ideas.
+
+7
+00:00:41,440 --> 00:00:50,130
+One, standards as code: rules become agents, skills, gate scripts and hooks that AI must follow.
+
+8
+00:00:50,280 --> 00:00:56,350
+Two, spec-driven: every step has a formal document, and downstream relies only on approved upstream.
+
+9
+00:00:56,500 --> 00:01:02,380
+Three, humans approve: AI drafts and self-checks; only humans can approve documents.
+
+10
+00:01:02,530 --> 00:01:08,980
+Four, everything is traceable; five, the process scales, so small changes skip heavy ceremony.
+
+11
+00:01:09,130 --> 00:01:11,150
+The repository has three layers.
+
+12
+00:01:11,300 --> 00:01:20,090
+The standards layer is tool-agnostic: the AGENTS constitution, twenty standards and fifteen templates, the single source of truth.
+
+13
+00:01:20,240 --> 00:01:26,470
+The execution layer targets Claude Code: nine specialist sub-agents and seventeen slash-command skills.
+
+14
+00:01:26,620 --> 00:01:32,450
+The gate layer, the vibe script plus an approval hook, validates, traces and blocks.
+
+15
+00:01:32,600 --> 00:01:37,850
+To support other tools such as Codex later, only the execution layer is swapped.
+
+16
+00:01:38,000 --> 00:01:50,460
+It covers ten stages: initiation, requirements, UX, technical design, task breakdown, development, verification, release, operations and retro.
+
+17
+00:01:50,610 --> 00:01:56,420
+Each stage has an owning agent, a standard deliverable, and a human-approved gate.
+
+18
+00:01:56,570 --> 00:02:03,430
+Retro findings feed back into standards, templates and agents, closing the improvement loop.
+
+19
+00:02:03,580 --> 00:02:08,630
+Not every request needs the full process; there are five tracks.
+
+20
+00:02:08,780 --> 00:02:17,940
+Full is for new features and cross-repo work; lite, for small single-repo changes, needs just a requirement card and a design card.
+
+21
+00:02:18,090 --> 00:02:25,790
+Bugfix, hotfix and spike tracks complete the set, chosen automatically by the entry command.
+
+22
+00:02:25,940 --> 00:02:32,300
+Claude Code's main session is the orchestrator: it picks the track, splits tasks and dispatches work.
+
+23
+00:02:32,450 --> 00:02:42,520
+Nine specialist sub-agents: product, UX, architecture, security, frontend, backend, code review, QA and SRE.
+
+24
+00:02:42,670 --> 00:02:51,880
+Sub-agents never talk directly; they hand off through files and return only a short summary, keeping context clean.
+
+25
+00:02:52,030 --> 00:02:54,480
+Gates are the heart of the framework.
+
+26
+00:02:54,630 --> 00:03:05,360
+The vibe script checks metadata, required sections, upstream approval, open questions, and requirement coverage by design.
+
+27
+00:03:05,510 --> 00:03:14,490
+The approval hook keeps approval human: any AI attempt to mark a doc approved or run approve is blocked.
+
+28
+00:03:14,640 --> 00:03:21,540
+On the right is real output; even the AI that built this framework was stopped by it.
+
+29
+00:03:21,690 --> 00:03:30,530
+Every artifact links by ID into one chain: requirement, design item, task, commit, test case and release.
+
+30
+00:03:30,680 --> 00:03:39,560
+The script builds a traceability matrix, so missing design, tasks or tests stand out at a glance.
+
+31
+00:03:39,710 --> 00:03:45,650
+Now the hands-on part: an employee leave-request system.
+
+32
+00:03:45,800 --> 00:03:53,970
+It has a frontend and a backend repo; we add a control-plane hub repo, all three side by side.
+
+33
+00:03:54,120 --> 00:03:59,200
+Step one: copy this framework as the control-plane repo, named leave-hub.
+
+34
+00:03:59,350 --> 00:04:11,150
+Then fill three configs: project settings with gate approvers, the repo list with frontend and backend, and the overview with business context and conventions.
+
+35
+00:04:11,300 --> 00:04:17,110
+Finally, add a CLAUDE file to each code repo with its stack and commands.
+
+36
+00:04:17,260 --> 00:04:22,520
+The overview is every agent's shared context, so write it carefully.
+
+37
+00:04:22,670 --> 00:04:29,200
+Step two: start Claude Code in the hub and run vibe-start with the requirement.
+
+38
+00:04:29,350 --> 00:04:39,950
+The orchestrator sees frontend plus backend and new business rules, picks the full track, and lays out a staged roadmap with approvers.
+
+39
+00:04:40,100 --> 00:04:46,280
+Step three: run prd-write; the product agent drafts the PRD.
+
+40
+00:04:46,430 --> 00:04:54,680
+Each requirement has an ID, EARS phrasing and Given-When-Then acceptance criteria.
+
+41
+00:04:54,830 --> 00:05:02,670
+Email or chat notifications? The agent doesn't guess; it logs an open question.
+
+42
+00:05:02,820 --> 00:05:08,160
+Running the gate: it fails because the open question isn't closed.
+
+43
+00:05:08,310 --> 00:05:16,170
+Once the product owner answers "enterprise chat", the agent records it and the gate passes.
+
+44
+00:05:16,320 --> 00:05:23,090
+Step four is human approval: the product owner reviews, then runs approve in their own terminal.
+
+45
+00:05:23,240 --> 00:05:28,380
+This step is human-only; the hook blocks the AI from doing it.
+
+46
+00:05:28,530 --> 00:05:36,800
+Step five: run trd-write; the architect agent studies the real repos before writing the design.
+
+47
+00:05:36,950 --> 00:05:50,360
+The gate checks coverage. This real run, before PRD approval, flags the unapproved upstream and two uncovered requirements.
+
+48
+00:05:50,510 --> 00:05:59,150
+Step six: once the design is approved, task-breakdown creates task cards, one repo and one PR each.
+
+49
+00:05:59,300 --> 00:06:10,240
+Then implement runs frontend and backend agents in parallel, test-first; the review agent pre-reviews and a human merges.
+
+50
+00:06:10,390 --> 00:06:17,630
+Step seven: the QA agent designs and runs cases from the acceptance criteria; failures become bugs.
+
+51
+00:06:17,780 --> 00:06:26,280
+The matrix shows design, task and test progress per requirement; sign-off waits until every gap closes.
+
+52
+00:06:26,430 --> 00:06:32,240
+Step eight: the SRE agent writes the release and rollback plan; humans execute the release.
+
+53
+00:06:32,390 --> 00:06:42,460
+A week or two later, run a retro and feed lessons back into standards, templates and agents so AI won't repeat them.
+
+54
+00:06:42,610 --> 00:06:45,730
+Finally, the commands you'll use most.
+
+55
+00:06:45,880 --> 00:06:57,060
+AI side: vibe-start to begin, vibe-status for progress, gate-check for gates. Human side: approve, and reopen for approved docs.
+
+56
+00:06:57,210 --> 00:07:07,340
+Many AIs working together under shared knowledge, shared standards and a shared delivery protocol: that is VibeCoding's goal. Thanks for watching.
