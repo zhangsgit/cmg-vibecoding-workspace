@@ -91,5 +91,64 @@ class GuardTest(unittest.TestCase):
         self.assertIsNone(guard.check(self.ev("Read", file_path=str(self.approved)), self.tmp))
 
 
+def patch(*body):
+    return "\n".join(["*** Begin Patch", *body, "*** End Patch"])
+
+
+class CodexPatchTest(GuardTest.__bases__[0]):
+    """Codex apply_patch 场景。"""
+
+    setUp = GuardTest.setUp
+    tearDown = GuardTest.tearDown
+    ev = GuardTest.ev
+
+    def test_patch_draft_body_allowed(self):
+        p = patch("*** Update File: docs/prd/PRD-001.md", "@@", "-旧内容", "+新内容")
+        self.assertIsNone(guard.check(self.ev("apply_patch", command=p), self.tmp))
+
+    def test_patch_to_approved_blocked(self):
+        p = patch("*** Update File: docs/prd/PRD-001.md", "@@", " type: PRD", "-status: Draft", "+status: Approved")
+        self.assertIn("审批", guard.check(self.ev("apply_patch", command=p), self.tmp))
+
+    def test_patch_approvers_blocked(self):
+        p = patch("*** Update File: docs/prd/PRD-001.md", "@@", "-approvers: []", "+approvers: [AI]")
+        self.assertIsNotNone(guard.check(self.ev("apply_patch", command=p), self.tmp))
+
+    def test_patch_approved_doc_blocked(self):
+        p = patch("*** Update File: docs/prd/PRD-002.md", "@@", "-旧内容", "+新内容")
+        self.assertIn("reopen", guard.check(self.ev("apply_patch", command=p), self.tmp))
+
+    def test_patch_delete_approved_blocked(self):
+        p = patch("*** Delete File: docs/prd/PRD-002.md")
+        self.assertIsNotNone(guard.check(self.ev("apply_patch", command=p), self.tmp))
+
+    def test_patch_add_approved_blocked_and_draft_allowed(self):
+        add = lambda text: patch("*** Add File: docs/prd/PRD-009.md", *["+" + x for x in text.splitlines()])
+        self.assertIsNotNone(guard.check(self.ev("apply_patch", command=add(APPROVED)), self.tmp))
+        self.assertIsNone(guard.check(self.ev("apply_patch", command=add(DRAFT)), self.tmp))
+
+    def test_patch_unlocatable_hunk_falls_back_to_line_check(self):
+        p = patch("*** Update File: docs/prd/PRD-001.md", "@@", "-不存在的行", "+status: Approved")
+        self.assertIsNotNone(guard.check(self.ev("apply_patch", command=p), self.tmp))
+
+    def test_patch_tool_named_edit(self):
+        p = patch("*** Update File: docs/prd/PRD-002.md", "@@", "-旧内容", "+新内容")
+        self.assertIsNotNone(guard.check(self.ev("Edit", command=p), self.tmp))
+
+    def test_patch_outside_project_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = patch(f"*** Add File: {d}/x.md", *["+" + x for x in APPROVED.splitlines()])
+            self.assertIsNone(guard.check(self.ev("apply_patch", command=p), self.tmp))
+
+    def test_shell_apply_patch_checked(self):
+        p = patch("*** Update File: docs/prd/PRD-002.md", "@@", "-旧内容", "+新内容")
+        self.assertIsNotNone(guard.check(self.ev("Bash", command=f"apply_patch <<'EOF'\n{p}\nEOF"), self.tmp))
+
+    def test_find_project_walks_up(self):
+        (self.tmp / "config").mkdir()
+        (self.tmp / "config/project.yaml").write_text("name: x\n", encoding="utf-8")
+        self.assertEqual(guard.find_project(self.tmp / "docs/prd"), self.tmp.resolve())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@ model: inherit
 1. `standards/32-代码评审规范.md`、`standards/24-安全规范.md` 第 3 节
 2. 任务卡（目标、范围、验收标准、实现报告）
 3. 对应 TRD 设计项与 API 契约
-4. 目标仓库 `CLAUDE.md`
+4. 目标仓库 `AGENTS.md`
 5. 变更内容：`git diff <base>...HEAD` 或 `gh pr diff <号>`
 
 ## 工作步骤

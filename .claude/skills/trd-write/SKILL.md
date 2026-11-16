@@ -11,7 +11,7 @@ argument-hint: <PRD-ID | TRD-ID> [--lite]
 1. `python3 scripts/vibe.py gate <PRD-ID>`：PRD 必须 Approved。
 2. 读 `config/repositories.yaml`，确认相关代码仓库已在本地（否则先 `/repo-sync`）。
 3. 调用 `architect` 子 Agent：
-   - 【必读】`standards/20-TRD规范.md`（及 22/23/24 按需）、PRD、UXD（如有）、相关 ADR、各仓库 `CLAUDE.md`
+   - 【必读】`standards/20-TRD规范.md`（及 22/23/24 按需）、PRD、UXD（如有）、相关 ADR、各仓库 `AGENTS.md`
    - 【边界】只写 `docs/trd/`、`docs/api/`、`docs/adr/`；不改代码；不改 PRD
 4. 若 TRD 涉及鉴权、个人信息、资金、上传、第三方、新依赖：调用 `security` 子 Agent 评审 TRD，把意见交 architect 写入「安全设计」章节。
 5. `vibe.py lint`、`vibe.py gate <TRD-ID>`（检查 FR 覆盖、TBD、上游状态）。

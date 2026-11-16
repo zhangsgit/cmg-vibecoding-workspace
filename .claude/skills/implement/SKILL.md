@@ -15,7 +15,7 @@ argument-hint: <TASK-ID> [TASK-ID ...]
    ```
    【任务】TASK-xxx：<标题>
    【目标】完成 covers 中的 TD，交付 PR 与实现报告
-   【必读】tasks/TASK-xxx.md；<TRD/API/UXD 路径>；standards/31-编码规范.md；<仓库>/CLAUDE.md
+   【必读】tasks/TASK-xxx.md；<TRD/API/UXD 路径>；standards/31-编码规范.md；<仓库>/AGENTS.md
    【边界】只修改 <仓库>；不得修改契约与业务规则
    【回传】状态 / 产出 / 摘要 / 验证 / 偏差 / 阻塞
    ```

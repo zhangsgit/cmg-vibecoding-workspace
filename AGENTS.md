@@ -1,6 +1,6 @@
 # AGENTS.md · 项目宪法
 
-> 本文件是所有 AI Agent（任何工具）在本项目中的**最高规则**。与工具无关；Claude Code 通过 `CLAUDE.md` 引用本文件。
+> 本文件是所有 AI Agent（任何工具）在本项目中的**最高规则**。与工具无关；Codex 直接读取本文件，Claude Code 通过 `CLAUDE.md` 引用本文件。
 > 细则按需阅读 `standards/` 下对应文件，不要一次性全部加载。
 
 ---
@@ -79,3 +79,29 @@
 ## 7. 语言
 
 文档、注释、提交说明正文使用中文；ID、目录名、代码标识符使用英文。
+
+## 8. 执行层（按工具）
+
+规则与流程对所有工具相同，只是入口不同：
+
+| | Claude Code | Codex |
+|---|---|---|
+| 入口 | `CLAUDE.md`（引用本文件） | 本文件（本节为 Codex 补充） |
+| 子 Agent | `.claude/agents/*.md` | `.codex/agents/*.toml`（生成） |
+| Skill 调用 | `/prd-write PRD-001` | `$prd-write PRD-001` |
+| Skill 文件 | `.claude/skills/` | `.agents/skills/`（生成） |
+| 审批拦截 | `.claude/settings.json` → `guard.py` | `.codex/hooks.json` → `guard.py`、`.codex/rules/vibe.rules` |
+
+`.claude/` 是唯一来源；修改 Agent / Skill 后运行 `python3 scripts/codex_sync.py` 重新生成 Codex 版（CI 用 `--check` 校验）。
+
+### Codex 主会话 = orchestrator
+
+在 Codex 中，**你（主会话）就是 orchestrator**，职责与 `CLAUDE.md` 所述一致：
+
+1. 会话开始先运行 `python3 scripts/vibe.py status --brief` 了解进度；
+2. 接收需求 → `$vibe-start` 判定轨道并建任务卡；之后按阶段使用对应 Skill（`$prd-write`、`$trd-write`、`$task-breakdown`、`$implement`、`$test-plan` 等）；
+3. Skill 中「调用 `xxx` 子 Agent」即派生（spawn）`.codex/agents/xxx.toml` 定义的自定义 Agent；分派消息只含任务卡路径、必读文档路径、本次目标（格式见 `standards/01-Agent协作规范.md` 第 4 节）；
+4. 只由主会话派生子 Agent，子 Agent 不再派生；互不依赖、写不同仓库的任务可并行派生；
+5. 收到回传后核对产出文件、更新任务卡、运行 `vibe.py lint` / `gate`；遇 TBD、冲突、门禁失败即停下请人类决策；
+6. 每个阶段结束告诉人类：下一步、审批人、审批命令（`approve` / `reopen` 只能由人类在终端执行）。
+

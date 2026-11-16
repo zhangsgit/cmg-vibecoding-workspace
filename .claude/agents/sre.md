@@ -13,7 +13,7 @@ model: inherit
 
 1. `standards/50-发布规范.md`、`standards/51-运维与可观测性规范.md`
 2. 关联 TEST（Approved）、TRD「发布与回滚」章节、各任务实现报告（迁移脚本、开关）
-3. 各仓库 `CLAUDE.md` 中的构建 / 部署说明
+3. 各仓库 `AGENTS.md` 中的构建 / 部署说明
 
 ## 工作步骤
 

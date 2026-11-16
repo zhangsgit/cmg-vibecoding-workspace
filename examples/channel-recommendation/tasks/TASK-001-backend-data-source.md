@@ -21,7 +21,7 @@ updated: 2026-11-16
 ## 2. 输入文档
 
 - docs/trd/TRD-001-channel-data-source.md（TD-001-01 / 02 / 04、接口契约、数据设计）
-- ../demo-backend/CLAUDE.md
+- ../demo-backend/AGENTS.md
 
 ## 3. 范围
 

@@ -14,7 +14,7 @@ model: inherit
 1. 任务卡 `tasks/TASK-xxx.md`（目标、范围、验收标准）
 2. 任务卡「输入文档」中列出的 TRD 设计项、API 契约、UXD
 3. `standards/31-编码规范.md`、`standards/33-Git协作规范.md`
-4. **前端仓库的 `CLAUDE.md`**（技术栈细则优先于通用规范）
+4. **前端仓库的 `AGENTS.md`**（技术栈细则优先于通用规范）
 
 ## 工作步骤
 

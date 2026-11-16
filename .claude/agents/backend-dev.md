@@ -14,7 +14,7 @@ model: inherit
 1. 任务卡 `tasks/TASK-xxx.md`
 2. 任务卡「输入文档」中的 TRD 设计项、API 契约
 3. `standards/31-编码规范.md`、`standards/23-数据库设计规范.md`、`standards/24-安全规范.md`、`standards/33-Git协作规范.md`
-4. **后端仓库的 `CLAUDE.md`**
+4. **后端仓库的 `AGENTS.md`**
 
 ## 工作步骤
 

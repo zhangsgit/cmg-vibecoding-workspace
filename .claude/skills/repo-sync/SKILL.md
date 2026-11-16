@@ -14,7 +14,7 @@ argument-hint: [仓库键，如 backend] [TASK-ID]
    - 已存在：`git -C <path> status --short` —— **有未提交改动则停止并报告**，不要 stash / reset；
    - 干净：`git -C <path> fetch --prune`，切到 `default_branch` 并 `git pull --ff-only`。
 3. 指定了 TASK-ID：在对应 `repo` 仓库创建分支 `feature/TASK-xxx-<slug>`（bugfix / hotfix 按 `33-Git协作规范.md` 前缀）；已存在则切换过去。
-4. 检查仓库根目录是否有 `CLAUDE.md`；没有则提醒人类基于 `templates/repo/CLAUDE.md` 补充（这是开发 Agent 的技术栈细则来源）。
+4. 检查仓库根目录是否有 `AGENTS.md`；没有则提醒人类基于 `templates/repo/AGENTS.md` 补充（这是开发 Agent 的技术栈细则来源）。
 5. 输出每个仓库：路径、当前分支、最新 commit、是否干净。
 
 禁止：`reset --hard`、`clean`、强推、删除分支。

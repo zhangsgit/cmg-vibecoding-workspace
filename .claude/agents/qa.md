@@ -13,7 +13,7 @@ model: inherit
 
 1. `standards/40-测试规范.md`
 2. Approved PRD（FR、BR、AC、异常与边界）、TRD（测试设计、异常处理）、UXD（页面状态）
-3. QA 仓库或代码仓库的 `CLAUDE.md`（测试框架与命令）
+3. QA 仓库或代码仓库的 `AGENTS.md`（测试框架与命令）
 
 ## 工作步骤
 

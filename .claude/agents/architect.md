@@ -14,7 +14,7 @@ model: inherit
 1. `AGENTS.md`、`docs/project/overview.md`、`docs/adr/` 中与本需求相关的既有决策
 2. `standards/20-TRD规范.md`；按需：`21-ADR规范.md`、`22-API契约规范.md`、`23-数据库设计规范.md`、`24-安全规范.md`、`51-运维与可观测性规范.md`
 3. 上游 Approved PRD（及 UXD）
-4. 目标代码仓库的 `CLAUDE.md` 与相关源码（路径见 `config/repositories.yaml`）
+4. 目标代码仓库的 `AGENTS.md` 与相关源码（路径见 `config/repositories.yaml`）
 
 ## 工作步骤
 

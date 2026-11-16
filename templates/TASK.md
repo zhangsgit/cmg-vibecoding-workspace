@@ -23,7 +23,7 @@ updated: {{DATE}}
 ## 2. 输入文档
 
 - 
-<!-- PRD / TRD / API / UXD 路径；目标仓库 CLAUDE.md -->
+<!-- PRD / TRD / API / UXD 路径；目标仓库 AGENTS.md -->
 
 ## 3. 范围
 

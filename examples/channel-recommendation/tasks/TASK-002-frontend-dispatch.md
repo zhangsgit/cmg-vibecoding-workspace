@@ -22,7 +22,7 @@ updated: 2026-11-16
 
 - docs/trd/TRD-001-channel-data-source.md（TD-001-03、接口契约）
 - docs/adr/ADR-0001-frontend-render-dispatch.md
-- ../demo-frontend/CLAUDE.md
+- ../demo-frontend/AGENTS.md
 
 ## 3. 范围
 

@@ -1,0 +1,54 @@
+# Codex 命令执行策略（项目层；仅在项目 .codex/ 被信任时加载）
+# 与 .claude/settings.json 的 deny 列表对应：审批与重新打开只能由人类在终端执行。
+# 验证：codex execpolicy check --rules .codex/rules/vibe.rules -- python3 scripts/vibe.py approve PRD-001 --by x
+# 说明：带 --root 等前缀的变体、以及写入 "status: Approved" 的命令由 PreToolUse hook（guard.py）兜底拦截。
+
+prefix_rule(
+    pattern = ["python3", "scripts/vibe.py", "approve"],
+    decision = "forbidden",
+    justification = "审批权在人：vibe.py approve 只能由人类在终端执行",
+    match = ["python3 scripts/vibe.py approve PRD-001 --by x"],
+)
+
+prefix_rule(
+    pattern = ["python3", "scripts/vibe.py", "reopen"],
+    decision = "forbidden",
+    justification = "审批权在人：vibe.py reopen 只能由人类在终端执行",
+    match = ["python3 scripts/vibe.py reopen PRD-001 --reason x"],
+)
+
+prefix_rule(
+    pattern = ["python", "scripts/vibe.py", "approve"],
+    decision = "forbidden",
+    justification = "审批权在人：vibe.py approve 只能由人类在终端执行",
+)
+
+prefix_rule(
+    pattern = ["python", "scripts/vibe.py", "reopen"],
+    decision = "forbidden",
+    justification = "审批权在人：vibe.py reopen 只能由人类在终端执行",
+)
+
+prefix_rule(
+    pattern = ["./scripts/vibe.py", "approve"],
+    decision = "forbidden",
+    justification = "审批权在人：vibe.py approve 只能由人类在终端执行",
+)
+
+prefix_rule(
+    pattern = ["./scripts/vibe.py", "reopen"],
+    decision = "forbidden",
+    justification = "审批权在人：vibe.py reopen 只能由人类在终端执行",
+)
+
+prefix_rule(
+    pattern = ["git", "push", "--force"],
+    decision = "forbidden",
+    justification = "禁止强制推送",
+)
+
+prefix_rule(
+    pattern = ["git", "push", "-f"],
+    decision = "forbidden",
+    justification = "禁止强制推送",
+)

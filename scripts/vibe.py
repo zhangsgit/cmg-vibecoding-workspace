@@ -536,7 +536,7 @@ def new_doc(root: Path, doc_type: str, title: str, lite: bool = False, refs=(), 
 def status(root: Path, brief: bool = False) -> str:
     docs = scan(root)
     if not docs:
-        return "【项目状态】尚无正式文档。使用 /vibe-start <需求描述> 开始。"
+        return "【项目状态】尚无正式文档。使用 /vibe-start <需求描述>（Codex 中为 $vibe-start）开始。"
     out = ["【项目状态】"]
     counts: dict[str, dict[str, int]] = {}
     for d in docs:

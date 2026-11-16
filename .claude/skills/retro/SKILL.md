@@ -15,5 +15,5 @@ argument-hint: <需求跟踪 TASK-ID | INC-ID | 迭代名>
    - 人类提供的业务指标与 DORA 数据。
 2. `python3 scripts/vibe.py new RETRO --title "..." --refs <相关文档>`，按 `standards/60-复盘与度量规范.md` 填写；对每个问题做 5 Whys。
 3. 与人类讨论结论（无责原则），确定改进项负责人与截止日期。
-4. **知识回灌**：对每个改进项判断回灌位置（规范 / 模板 / Agent / Skill / 项目知识 / 仓库 CLAUDE.md），起草具体修改，列给人类确认后再修改文件。
+4. **知识回灌**：对每个改进项判断回灌位置（规范 / 模板 / Agent / Skill / 项目知识 / 仓库 AGENTS.md），起草具体修改，列给人类确认后再修改文件。
 5. 回灌修改通过 PR 提交，由人类评审合入。
