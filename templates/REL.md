@@ -16,6 +16,8 @@ updated: {{DATE}}
 
 ## 1. 发布内容
 
+> 各仓库版本以 `repos.lock` 为准：`python3 scripts/vibe.py repos lock --release {{ID}}`，随本文档一起提交，并给 hub 打发布 tag。
+
 | 仓库 | 版本 / Commit | 包含任务 / 缺陷 |
 |---|---|---|
 | | | |

@@ -1,0 +1,4 @@
+# 供 ripgrep 系搜索工具读取（Claude Code 的 Grep/Glob、Codex 的文件搜索）。
+# git 忽略了 repos/，但 AI 仍需要能搜到业务代码，因此在这里取消忽略。git 不读取本文件。
+!/repos/
+!/repos/*

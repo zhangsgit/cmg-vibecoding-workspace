@@ -1,6 +1,8 @@
 """vibe.py 单元测试：python3 -m unittest discover tests -v"""
 import importlib.util
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -315,6 +317,134 @@ class TraceStatusTest(Base):
 
     def test_status_empty_project(self):
         self.assertIn("vibe-start", vibe.status(self.tmp, brief=True))
+
+
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+@unittest.skipUnless(shutil.which("git"), "需要 git")
+class ReposTest(Base):
+    def setUp(self):
+        super().setUp()
+        self._env = {k: os.environ.get(k) for k in GIT_ENV}
+        os.environ.update(GIT_ENV)
+        self.remotes = Path(tempfile.mkdtemp())
+        self.urls = {k: self.make_remote(k) for k in ("backend", "frontend", "qa")}
+        self.write("config/project.yaml", "project: demo\ntopology: nested\n")
+        self.write("config/repositories.yaml",
+                   "# 注释\nrepositories:\n"
+                   f"  backend:\n    url: {self.urls['backend']}   # 后端\n    default_branch: main\n    local_path: repos/backend\n"
+                   f"  frontend:\n    url: {self.urls['frontend']}\n    default_branch: main\n"
+                   f"  qa:\n    url: {self.urls['qa']}\n    optional: true\n")
+
+    def tearDown(self):
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.remotes)
+        super().tearDown()
+
+    def make_remote(self, key):
+        bare = self.remotes / f"{key}.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+        work = self.remotes / f"{key}-seed"
+        subprocess.run(["git", "clone", "-q", str(bare), str(work)], check=True, capture_output=True)
+        self.commit(work, "a.txt", "v1")
+        return str(bare)
+
+    def commit(self, work, name, text, push=True):
+        (Path(work) / name).write_text(text, encoding="utf-8")
+        git(work, "add", name)
+        git(work, "commit", "-q", "-m", text)
+        if push:
+            git(work, "push", "-q", "origin", "HEAD:main")
+        return git(work, "rev-parse", "HEAD")
+
+    def test_load_repos_fields_and_default_path(self):
+        repos = vibe.load_repos(self.tmp)
+        self.assertEqual(list(repos), ["backend", "frontend", "qa"])
+        self.assertEqual(repos["backend"]["url"], self.urls["backend"])
+        self.assertEqual(repos["qa"]["optional"], "true")
+        paths = {k: p for k, _, p in vibe.repo_targets(self.tmp)}
+        self.assertEqual(set(paths), {"backend", "frontend"})
+        self.assertEqual(paths["frontend"], (self.tmp / "repos/frontend").resolve())
+
+    def test_sync_clones_then_fast_forwards_and_keeps_dirty(self):
+        lines, ok = vibe.repos_sync(self.tmp)
+        self.assertTrue(ok, lines)
+        self.assertTrue((self.tmp / "repos/backend/a.txt").is_file())
+        self.assertFalse((self.tmp / "repos/qa").exists())
+        new = self.commit(self.remotes / "backend-seed", "a.txt", "v2")
+        (self.tmp / "repos/frontend/a.txt").write_text("本地改动", encoding="utf-8")
+        lines, ok = vibe.repos_sync(self.tmp)
+        self.assertEqual(git(self.tmp / "repos/backend", "rev-parse", "HEAD"), new)
+        self.assertIn("未提交改动", "\n".join(lines))
+        self.assertEqual((self.tmp / "repos/frontend/a.txt").read_text(encoding="utf-8"), "本地改动")
+        lines, ok = vibe.repos_sync(self.tmp, include_optional=True)
+        self.assertTrue((self.tmp / "repos/qa/a.txt").is_file())
+
+    def test_sync_unknown_key_and_monorepo(self):
+        with self.assertRaises(vibe.VibeError):
+            vibe.repos_sync(self.tmp, ["nope"])
+        self.write("config/project.yaml", "project: demo\ntopology: monorepo\n")
+        with self.assertRaises(vibe.VibeError):
+            vibe.repos_sync(self.tmp)
+
+    def test_status_table(self):
+        vibe.repos_sync(self.tmp, ["backend"])
+        out = vibe.repos_status(self.tmp)
+        self.assertIn("| backend | repos/backend | main |", out)
+        self.assertIn("| frontend | repos/frontend | 未克隆 |", out)
+        self.assertIn("领先 0 / 落后 0", out)
+
+    def test_lock_requires_clean_and_pushed(self):
+        vibe.repos_sync(self.tmp)
+        (self.tmp / "repos/backend/a.txt").write_text("脏", encoding="utf-8")
+        with self.assertRaisesRegex(vibe.VibeError, "未提交改动"):
+            vibe.repos_lock(self.tmp)
+        git(self.tmp / "repos/backend", "checkout", "-q", "--", "a.txt")
+        self.commit(self.tmp / "repos/backend", "b.txt", "local", push=False)
+        with self.assertRaisesRegex(vibe.VibeError, "尚未推送"):
+            vibe.repos_lock(self.tmp)
+
+    def test_lock_then_checkout_restores_versions(self):
+        vibe.repos_sync(self.tmp)
+        sha = git(self.tmp / "repos/backend", "rev-parse", "HEAD")
+        lock = vibe.repos_lock(self.tmp, "REL-001")
+        text = lock.read_text(encoding="utf-8")
+        self.assertIn(f"backend: {sha}", text)
+        self.assertIn("release: REL-001", text)
+        self.assertNotIn("qa:", text)
+        self.commit(self.remotes / "backend-seed", "a.txt", "v2")
+        vibe.repos_sync(self.tmp)
+        self.assertNotEqual(git(self.tmp / "repos/backend", "rev-parse", "HEAD"), sha)
+        lines, ok = vibe.repos_checkout(self.tmp)
+        self.assertTrue(ok, lines)
+        self.assertEqual(git(self.tmp / "repos/backend", "rev-parse", "HEAD"), sha)
+
+    def test_lint_repos(self):
+        self.assertEqual(vibe.lint_repos(self.tmp), [])
+        self.write("config/project.yaml", "project: demo\ntopology: weird\n")
+        self.assertIn("topology", vibe.lint_repos(self.tmp)[0])
+        self.write("config/project.yaml", "project: demo\ntopology: nested\n")
+        self.write("config/repositories.yaml", "repositories:\n  backend:\n    local_path: ../backend\n")
+        self.assertIn("repos/", vibe.lint_repos(self.tmp)[0])
+        self.write("config/repositories.yaml", "repositories:\n  backend:\n    url: x\n")
+        git(self.tmp, "init", "-q")
+        self.assertTrue(any(".gitignore" in i for i in vibe.lint_repos(self.tmp)))
+        self.write(".gitignore", "/repos/*\n!/repos/README.md\n")
+        self.write("repos/README.md", "说明")
+        self.assertEqual(vibe.lint_repos(self.tmp), [])
+        self.write("repos/backend.txt", "误提交")
+        git(self.tmp, "add", "-f", "repos/backend.txt")
+        self.assertTrue(any("误跟踪" in i for i in vibe.lint_repos(self.tmp)))
 
 
 class CliTest(Base):

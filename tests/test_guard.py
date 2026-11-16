@@ -75,6 +75,13 @@ class GuardTest(unittest.TestCase):
             e = self.ev("Write", file_path=str(Path(d) / "x.md"), content=APPROVED)
             self.assertIsNone(guard.check(e, self.tmp))
 
+    def test_business_repo_under_repos_ignored(self):
+        f = self.tmp / "repos/backend/docs/adr.md"
+        f.parent.mkdir(parents=True)
+        f.write_text(APPROVED, encoding="utf-8")
+        e = self.ev("Edit", file_path=str(f), old_string="旧内容", new_string="新内容")
+        self.assertIsNone(guard.check(e, self.tmp))
+
     def test_bash_approve_variants_blocked(self):
         for cmd in ["python3 scripts/vibe.py approve PRD-001 --by 我",
                     "./scripts/vibe.py   approve PRD-001 --by x",

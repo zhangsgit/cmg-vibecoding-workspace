@@ -3,7 +3,7 @@
 
 project: my-project            # 项目英文标识
 name: 我的项目                  # 项目中文名称
-topology: multi-repo           # multi-repo：控制面 + 独立代码仓库；monorepo：代码在 apps/ 下
+topology: nested               # nested：业务仓库克隆在本仓库 repos/ 下（默认，推荐）；sibling：与本仓库同级；monorepo：代码在 apps/ 下
 language: zh-CN
 
 # 各门禁的人类审批人（填写姓名或 GitHub 账号，多人用英文逗号分隔）

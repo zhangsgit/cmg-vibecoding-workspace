@@ -56,7 +56,12 @@ python3 scripts/vibe.py lint                                      # 校验所有
 python3 scripts/vibe.py gate PRD-001                              # 门禁检查
 python3 scripts/vibe.py trace                                     # 生成追踪矩阵
 python3 scripts/vibe.py status                                    # 项目状态
+python3 scripts/vibe.py repos sync                                # 批量克隆 / 更新 repos/ 下的业务仓库
+python3 scripts/vibe.py repos status                              # 各业务仓库分支与改动
+python3 scripts/vibe.py repos lock --release REL-001              # 发布时锁定各仓库提交（写入 repos.lock）
 ```
+
+业务仓库在 `repos/<键>/` 下，各自是独立 git 仓库：对它们执行 git 操作用 `git -C repos/<键> ...`，不要在 hub 根目录提交业务代码。
 
 `approve` / `reopen` 只能由人类在终端执行，hooks 会拦截 Agent 的调用。
 

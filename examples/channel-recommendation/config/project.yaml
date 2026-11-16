@@ -1,5 +1,5 @@
 # 示例项目配置
 project: demo
 name: 示例项目（栏目推荐）
-topology: multi-repo
+topology: nested
 language: zh-CN

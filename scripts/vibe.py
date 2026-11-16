@@ -10,6 +10,10 @@
     python3 scripts/vibe.py status [--brief]
     python3 scripts/vibe.py approve TRD-001 --by 张三        # 仅限人类在终端执行
     python3 scripts/vibe.py reopen PRD-001 --reason "原因"   # 仅限人类在终端执行
+    python3 scripts/vibe.py repos sync [backend ...] [--all]   # 批量克隆 / 更新业务仓库
+    python3 scripts/vibe.py repos status                       # 各业务仓库分支与改动
+    python3 scripts/vibe.py repos lock [--release REL-001]     # 发布时锁定各仓库提交到 repos.lock
+    python3 scripts/vibe.py repos checkout [--lock 文件]       # 按锁定文件还原各仓库版本
 
 全局参数 --root 指定项目根目录（含 config/project.yaml），默认自当前目录向上查找。
 """
@@ -17,7 +21,9 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import os
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -247,22 +253,54 @@ def index(docs: list[Doc]) -> dict[str, Doc]:
     return {d.id: d for d in docs}
 
 
-def repo_keys(root: Path) -> list[str] | None:
+def load_repos(root: Path) -> dict[str, dict] | None:
+    """解析 config/repositories.yaml 的 repositories 段：{键: {字段: 值}}。文件不存在返回 None。"""
     p = root / "config" / "repositories.yaml"
     if not p.is_file():
         return None
-    keys, inside = [], False
-    for line in p.read_text(encoding="utf-8").splitlines():
+    repos: dict[str, dict] = {}
+    cur, inside = None, False
+    for raw in p.read_text(encoding="utf-8").splitlines():
+        if raw.lstrip().startswith("#") or not raw.strip():
+            continue
+        line = re.sub(r"\s+#.*$", "", raw)
         if re.match(r"^repositories:\s*$", line):
             inside = True
             continue
-        if inside:
-            if re.match(r"^\S", line):
-                break
-            m = re.match(r"^  ([\w-]+):\s*$", line)
-            if m:
-                keys.append(m.group(1))
-    return keys
+        if not inside:
+            continue
+        if re.match(r"^\S", line):
+            break
+        m = re.match(r"^  ([\w-]+):\s*$", line)
+        if m:
+            cur = m.group(1)
+            repos[cur] = {}
+            continue
+        m = re.match(r"^    ([\w-]+):\s*(.*)$", line)
+        if m and cur:
+            repos[cur][m.group(1)] = m.group(2).strip().strip("\"'")
+    return repos
+
+
+def repo_keys(root: Path) -> list[str] | None:
+    repos = load_repos(root)
+    return None if repos is None else list(repos)
+
+
+def project_value(root: Path, key: str, default: str = "") -> str:
+    p = root / "config" / "project.yaml"
+    for line in p.read_text(encoding="utf-8").splitlines():
+        m = re.match(rf"^{re.escape(key)}:\s*([^#]*)", line)
+        if m:
+            return m.group(1).strip().strip("\"'") or default
+    return default
+
+
+TOPOLOGIES = {"nested", "sibling", "monorepo", "multi-repo"}   # multi-repo 为旧写法，等同 sibling
+
+
+def topology(root: Path) -> str:
+    return project_value(root, "topology", "nested")
 
 
 # ---------------------------------------------------------------- lint
@@ -345,6 +383,7 @@ def lint(root: Path) -> list[str]:
         for c in d.covers:
             if c.startswith("TD-") and c not in all_tds:
                 issues.append(f"{d.path.relative_to(root)}: covers 中的设计项 {c} 不存在")
+    issues.extend(lint_repos(root))
     return issues
 
 
@@ -565,6 +604,219 @@ def status(root: Path, brief: bool = False) -> str:
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------- 业务仓库（repos）
+
+LOCK_FILE = "repos.lock"
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _git(path: Path, *args: str, check: bool = True) -> str:
+    r = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise VibeError(f"git {' '.join(args)} 失败（{path}）：{r.stderr.strip()}")
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _rel(root: Path, path: Path) -> str:
+    return os.path.relpath(path, Path(root).resolve())
+
+
+def repo_targets(root: Path, keys=(), include_optional: bool = False) -> list[tuple[str, dict, Path]]:
+    """按清单解析目标仓库：[(键, 配置, 本地绝对路径)]。"""
+    if topology(root) == "monorepo":
+        raise VibeError("topology 为 monorepo：代码在本仓库 apps/ 下，无需 repos 命令")
+    repos = load_repos(root)
+    if not repos:
+        raise VibeError("config/repositories.yaml 不存在或未登记任何仓库")
+    unknown = [k for k in keys if k not in repos]
+    if unknown:
+        raise VibeError(f"未登记的仓库：{', '.join(unknown)}（可选：{', '.join(repos)}）")
+    out = []
+    for key, cfg in repos.items():
+        if keys and key not in keys:
+            continue
+        if not keys and not include_optional and cfg.get("optional") == "true":
+            continue
+        out.append((key, cfg, (root / cfg.get("local_path", f"repos/{key}")).resolve()))
+    return out
+
+
+def _is_repo(path: Path) -> bool:
+    return (path / ".git").exists()
+
+
+def _branch(path: Path) -> str:
+    b = _git(path, "rev-parse", "--abbrev-ref", "HEAD", check=False)
+    return "分离 HEAD" if b in ("HEAD", "") else b
+
+
+def repos_sync(root: Path, keys=(), include_optional: bool = False) -> tuple[list[str], bool]:
+    """克隆缺失仓库；已存在的 fetch 并在干净时按上游快进。从不切换分支、从不丢弃改动。"""
+    lines, ok = [], True
+    for key, cfg, path in repo_targets(root, keys, include_optional):
+        rel = _rel(root, path)
+        if not path.exists():
+            url = cfg.get("url", "")
+            if not url:
+                lines.append(f"❌ {key}：{rel} 不存在，且清单中没有 url")
+                ok = False
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            cmd = ["git", "clone", "--quiet"]
+            if cfg.get("default_branch"):
+                cmd += ["--branch", cfg["default_branch"]]
+            r = subprocess.run(cmd + [url, str(path)], capture_output=True, text=True)
+            if r.returncode != 0:
+                lines.append(f"❌ {key}：克隆失败（{url}）：{r.stderr.strip()}")
+                ok = False
+            else:
+                lines.append(f"✅ {key}：已克隆到 {rel}（{_branch(path)}）")
+            continue
+        if not _is_repo(path):
+            lines.append(f"❌ {key}：{rel} 已存在但不是 git 仓库")
+            ok = False
+            continue
+        fetched = subprocess.run(["git", "-C", str(path), "fetch", "--prune", "--quiet"],
+                                 capture_output=True, text=True).returncode == 0
+        note = "" if fetched else "（fetch 失败，可能无网络或无权限）"
+        branch = _branch(path)
+        if _git(path, "status", "--porcelain"):
+            lines.append(f"⚠️  {key}：{branch} 有未提交改动，只做了 fetch，未更新{note}")
+            continue
+        upstream = _git(path, "rev-parse", "--abbrev-ref", "@{u}", check=False)
+        if not upstream:
+            lines.append(f"✅ {key}：{branch} 无上游分支，只做了 fetch{note}")
+            continue
+        r = subprocess.run(["git", "-C", str(path), "merge", "--ff-only", "--quiet", "@{u}"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            lines.append(f"⚠️  {key}：{branch} 与 {upstream} 已分叉，无法快进，请人工处理")
+            ok = False
+        else:
+            lines.append(f"✅ {key}：{branch} 已更新到 {_git(path, 'rev-parse', '--short', 'HEAD')}{note}")
+    return lines, ok
+
+
+def repos_status(root: Path) -> str:
+    rows = ["| 仓库 | 路径 | 分支 | 提交 | 未提交改动 | 相对上游 |", "|---|---|---|---|---|---|"]
+    for key, cfg, path in repo_targets(root, include_optional=True):
+        rel = _rel(root, path)
+        if not _is_repo(path):
+            mark = "（可选）" if cfg.get("optional") == "true" else ""
+            rows.append(f"| {key} | {rel} | 未克隆{mark} | — | — | — |")
+            continue
+        dirty = len(_git(path, "status", "--porcelain").splitlines())
+        ab = "无上游"
+        if _git(path, "rev-parse", "--abbrev-ref", "@{u}", check=False):
+            behind, ahead = _git(path, "rev-list", "--left-right", "--count", "@{u}...HEAD").split()
+            ab = f"领先 {ahead} / 落后 {behind}"
+        rows.append(f"| {key} | {rel} | {_branch(path)} | {_git(path, 'rev-parse', '--short', 'HEAD', check=False) or '空仓库'} "
+                    f"| {dirty or '无'} | {ab} |")
+    return "\n".join(rows)
+
+
+def repos_lock(root: Path, release: str = "") -> Path:
+    """把各仓库当前提交写入 repos.lock。要求：已克隆、工作区干净、提交已推送到远端。"""
+    errors, entries = [], []
+    for key, cfg, path in repo_targets(root, include_optional=True):
+        if not _is_repo(path):
+            if cfg.get("optional") != "true":
+                errors.append(f"{key}：未克隆（先执行 repos sync）")
+            continue
+        if _git(path, "status", "--porcelain"):
+            errors.append(f"{key}：有未提交改动，不能锁定")
+            continue
+        sha = _git(path, "rev-parse", "HEAD", check=False)
+        if not sha:
+            errors.append(f"{key}：仓库没有任何提交")
+            continue
+        subprocess.run(["git", "-C", str(path), "fetch", "--quiet"], capture_output=True)
+        if not _git(path, "branch", "-r", "--contains", sha, check=False):
+            errors.append(f"{key}：提交 {sha[:7]} 尚未推送到远端，锁定后别人无法还原")
+            continue
+        tag = _git(path, "describe", "--tags", "--exact-match", sha, check=False)
+        entries.append(f"{key}: {sha}    # 分支 {_branch(path)}" + (f" · tag {tag}" if tag else ""))
+    if errors:
+        raise VibeError("无法锁定：\n  - " + "\n  - ".join(errors))
+    if not entries:
+        raise VibeError("没有可锁定的仓库")
+    head = ["# 由 vibe.py repos lock 生成，请勿手改：记录本 hub 版本对应的各业务仓库提交",
+            "# 还原：python3 scripts/vibe.py repos checkout",
+            f"locked: {today()}"]
+    if release:
+        head.append(f"release: {release}")
+    out = root / LOCK_FILE
+    out.write_text("\n".join(head + entries) + "\n", encoding="utf-8")
+    return out
+
+
+def read_lock(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        raise VibeError(f"锁定文件不存在：{path}")
+    pins = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^([\w-]+):\s*([0-9a-f]{40})\b", line)
+        if m:
+            pins[m.group(1)] = m.group(2)
+    if not pins:
+        raise VibeError(f"锁定文件中没有任何仓库记录：{path}")
+    return pins
+
+
+def repos_checkout(root: Path, lock_path: Path | None = None) -> tuple[list[str], bool]:
+    """按锁定文件把各仓库切到对应提交（分离 HEAD）。有未提交改动的仓库跳过。"""
+    pins = read_lock(lock_path or root / LOCK_FILE)
+    targets = {k: (cfg, p) for k, cfg, p in repo_targets(root, include_optional=True)}
+    lines, ok = [], True
+    for key, sha in pins.items():
+        if key not in targets:
+            lines.append(f"❌ {key}：锁定文件中的仓库不在清单中")
+            ok = False
+            continue
+        cfg, path = targets[key]
+        if not _is_repo(path):
+            lines.append(f"❌ {key}：未克隆（先执行 repos sync）")
+            ok = False
+            continue
+        if _git(path, "status", "--porcelain"):
+            lines.append(f"⚠️  {key}：有未提交改动，已跳过")
+            ok = False
+            continue
+        if not _git(path, "cat-file", "-t", sha, check=False):
+            subprocess.run(["git", "-C", str(path), "fetch", "--quiet"], capture_output=True)
+        r = subprocess.run(["git", "-C", str(path), "checkout", "--quiet", "--detach", sha],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            lines.append(f"❌ {key}：切换到 {sha[:7]} 失败：{r.stderr.strip()}")
+            ok = False
+        else:
+            back = cfg.get("default_branch", "main")
+            lines.append(f"✅ {key}：已切到 {sha[:7]}（分离 HEAD；回到开发分支：git -C {_rel(root, path)} switch {back}）")
+    return lines, ok
+
+
+def lint_repos(root: Path) -> list[str]:
+    """拓扑与仓库清单的一致性；nested 拓扑下检查 hub 没有误跟踪业务仓库。"""
+    topo = topology(root)
+    if topo not in TOPOLOGIES:
+        return [f"config/project.yaml: topology {topo} 无效（可选：nested / sibling / monorepo）"]
+    if topo != "nested":
+        return []
+    issues = []
+    for key, cfg in (load_repos(root) or {}).items():
+        lp = cfg.get("local_path", f"repos/{key}")
+        if not lp.startswith("repos/"):
+            issues.append(f"config/repositories.yaml: {key}.local_path 为 {lp}，nested 拓扑下应位于 repos/ 下")
+    if _git(root, "rev-parse", "--is-inside-work-tree", check=False) == "true":
+        tracked = [f for f in _git(root, "ls-files", "--", "repos", check=False).splitlines()
+                   if f and f != "repos/README.md"]
+        if tracked:
+            issues.append(f"hub 误跟踪了业务仓库内容（应被 .gitignore 忽略）：{', '.join(tracked[:5])}")
+        if not _git(root, "check-ignore", "repos/__probe__", check=False):
+            issues.append(".gitignore 未忽略 repos/（应包含 /repos/* 与 !/repos/README.md）")
+    return issues
+
+
 # ---------------------------------------------------------------- CLI
 
 def main(argv=None) -> int:
@@ -590,6 +842,12 @@ def main(argv=None) -> int:
     p = sub.add_parser("reopen", help="【仅人类】重新打开已批准文档")
     p.add_argument("id")
     p.add_argument("--reason", required=True)
+    p = sub.add_parser("repos", help="业务仓库：sync / status / lock / checkout")
+    p.add_argument("action", choices=["sync", "status", "lock", "checkout"])
+    p.add_argument("keys", nargs="*", help="仓库键（仅 sync 使用，默认全部非 optional 仓库）")
+    p.add_argument("--all", action="store_true", help="sync 时包含 optional 仓库")
+    p.add_argument("--release", default="", help="lock 时记录对应的 REL-ID")
+    p.add_argument("--lock", default="", help="checkout 使用的锁定文件，默认 repos.lock")
     args = ap.parse_args(argv)
 
     try:
@@ -630,6 +888,21 @@ def main(argv=None) -> int:
         elif args.cmd == "reopen":
             reopen(root, args.id, args.reason)
             print(f"↩️  {args.id} 已重新打开为 Draft，请通知下游评估影响")
+        elif args.cmd == "repos":
+            if args.action == "sync":
+                lines, ok = repos_sync(root, args.keys, args.all)
+                print("\n".join(lines))
+                return 0 if ok else 1
+            if args.action == "status":
+                print(repos_status(root))
+            elif args.action == "lock":
+                path = repos_lock(root, args.release)
+                print(path.read_text(encoding="utf-8").rstrip())
+                print(f"已写入 {path.relative_to(root)}，请随 hub 一起提交，并给 hub 打与发布对应的 tag")
+            else:
+                lines, ok = repos_checkout(root, Path(args.lock).resolve() if args.lock else None)
+                print("\n".join(lines))
+                return 0 if ok else 1
     except VibeError as e:
         print(f"错误：{e}", file=sys.stderr)
         return 1

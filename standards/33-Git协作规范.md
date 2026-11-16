@@ -2,8 +2,33 @@
 
 ## 1. 仓库拓扑
 
-- **multi-repo**：控制面仓库（本仓库）+ 前端 / 后端 / QA 等代码仓库，本地同级目录，互不嵌套；清单见 `config/repositories.yaml`。
-- **monorepo**：代码位于本仓库 `apps/` 下，其余规则相同。
+`config/project.yaml` 的 `topology` 取值：
+
+| 拓扑 | 目录 | 适用 |
+|---|---|---|
+| **nested**（默认，推荐） | 业务仓库克隆在本仓库 `repos/<键>/` 下；本仓库用 `.gitignore` 忽略 `repos/*`，用 `.ignore` 让 AI 搜索工具仍能看到代码 | 绝大多数项目：AI 工作目录覆盖全部代码，无需额外授权目录 |
+| **sibling** | 业务仓库与本仓库同级，`local_path: ../xxx` | 团队已有统一工作区约定、不便把代码放进 hub |
+| **monorepo** | 代码位于本仓库 `apps/` 下 | 新项目、小团队、希望文档与代码一次提交 |
+
+清单只有一份：`config/repositories.yaml`。不使用 git submodule。
+
+### 1.1 业务仓库操作（nested / sibling）
+
+```bash
+python3 scripts/vibe.py repos sync [键 ...] [--all]   # 克隆缺失仓库；干净的仓库按上游快进；不切分支、不丢改动
+python3 scripts/vibe.py repos status                  # 分支、提交、未提交改动、与上游差距
+python3 scripts/vibe.py repos lock --release REL-001  # 把各仓库当前提交写入 repos.lock
+python3 scripts/vibe.py repos checkout                # 按 repos.lock 还原各仓库版本（分离 HEAD）
+```
+
+- 业务代码的提交、推送在各自仓库进行（`git -C repos/backend ...`），**禁止在 hub 中跟踪 `repos/` 下的内容**；`vibe.py lint` 会检查。
+- 并行开发多个需求时，为每个需求开一个 hub worktree，再在其中执行 `repos sync`（或为业务仓库建 worktree 放到该 hub worktree 的 `repos/` 下）。
+
+### 1.2 版本对应（hub ↔ 业务仓库）
+
+- **开发期不锁定**：各仓库跟随任务分支，任务卡记录分支与 PR；不要频繁改 `repos.lock`。
+- **发布时锁定**：`/release-plan` 中执行 `repos lock --release REL-xxx`（要求各仓库干净且提交已推送），`repos.lock` 随 REL 一起提交到 hub，并给 hub 打与发布一致的 tag（如 `v1.3.0`）。
+- **回溯**：检出 hub 的某个 tag 后执行 `repos checkout`，即可还原该版本对应的全部业务代码。
 
 ## 2. 分支策略（主干开发 Trunk-based）
 

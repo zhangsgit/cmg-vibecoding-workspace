@@ -1,17 +1,23 @@
-# 代码仓库清单（multi-repo 拓扑使用）
-# 本地工作区约定：所有仓库与控制面仓库同级，互不嵌套。
+# 业务仓库清单（唯一来源）。批量克隆 / 更新：python3 scripts/vibe.py repos sync
 #
-# workspace/
-# ├── my-project-hub/        # 本控制面仓库
-# ├── my-project-frontend/
-# └── my-project-backend/
+# nested 拓扑（默认）：业务仓库克隆在本仓库 repos/ 下，各自独立提交；本仓库通过 .gitignore 忽略 repos/。
+#
+# my-project-hub/            # 本控制面仓库，在这里启动 Claude Code / Codex
+# ├── config/repositories.yaml
+# ├── repos.lock             # 发布时由 repos lock 生成：本 hub 版本对应的各仓库提交
+# └── repos/
+#     ├── frontend/          # → my-project-frontend 仓库
+#     └── backend/           # → my-project-backend 仓库
+#
+# sibling 拓扑：local_path 改为 ../my-project-frontend 等同级路径即可。
+# 字段：url（必填）、default_branch、local_path（默认 repos/<键>）、owner_agent、stack、optional
 
 repositories:
   frontend:
     name: my-project-frontend
     url: git@github.com:your-org/my-project-frontend.git
     default_branch: main
-    local_path: ../my-project-frontend
+    local_path: repos/frontend
     owner_agent: frontend-dev
     stack: "待填写，如 React 18 + TypeScript + Vite"
 
@@ -19,7 +25,7 @@ repositories:
     name: my-project-backend
     url: git@github.com:your-org/my-project-backend.git
     default_branch: main
-    local_path: ../my-project-backend
+    local_path: repos/backend
     owner_agent: backend-dev
     stack: "待填写，如 Java 17 + Spring Boot 3 + MySQL 8"
 
@@ -27,6 +33,6 @@ repositories:
     name: my-project-qa
     url: git@github.com:your-org/my-project-qa.git
     default_branch: main
-    local_path: ../my-project-qa
+    local_path: repos/qa
     owner_agent: qa
     optional: true             # 初期可把测试资产放在控制面 docs/testing 下

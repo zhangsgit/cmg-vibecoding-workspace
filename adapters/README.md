@@ -31,7 +31,7 @@
 
 1. **信任项目**：项目 `.codex/` 下的 hooks 与 rules 只在项目被信任时加载。首次在控制面仓库启动 Codex 时选择信任。
 2. **审核 hooks**：Codex 要求先审核非托管 hooks 才会运行；在 CLI 中执行 `/hooks` 审核通过。`hooks.json` 内容一改，就需要重新审核。
-3. **控制面必须是 git 仓库**：hooks 依靠 `git rev-parse --show-toplevel` 定位根目录。
+3. **控制面必须是 git 仓库，且在控制面根目录启动**：hooks 依靠 `git rev-parse --show-toplevel` 定位根目录。不要在 `repos/<键>/` 里启动 Codex，否则定位到的是业务仓库，门禁与规范都不会生效。nested 拓扑下业务代码在工作目录之内，`workspace-write` 沙箱无需额外配置可写目录。
 4. **验证规则**（可选）：
 
    ```bash

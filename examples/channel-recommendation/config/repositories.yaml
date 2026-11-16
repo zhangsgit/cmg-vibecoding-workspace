@@ -3,10 +3,10 @@ repositories:
     name: demo-frontend
     url: git@github.com:your-org/demo-frontend.git
     default_branch: main
-    local_path: ../demo-frontend
+    local_path: repos/frontend
 
   backend:
     name: demo-backend
     url: git@github.com:your-org/demo-backend.git
     default_branch: main
-    local_path: ../demo-backend
+    local_path: repos/backend

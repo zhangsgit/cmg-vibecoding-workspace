@@ -7,7 +7,7 @@
 3. Agent 不得执行 vibe.py approve / reopen，也不得用 shell 命令写入 "status: Approved"。
 
 拦截时向 stderr 输出原因并以退出码 2 结束（Claude Code 与 Codex 都会阻止该工具调用并把原因反馈给 Agent）。
-只检查项目目录内的 .md 文件；项目外（如同级代码仓库）不受影响。
+只检查项目目录内的 .md 文件；项目外（sibling 拓扑的同级代码仓库）与 repos/ 下的业务仓库（nested 拓扑）不受影响。
 
 同时适配两种工具：
 - Claude Code：Edit / MultiEdit / Write（tool_input.file_path）与 Bash；
@@ -70,8 +70,10 @@ def _project_md(raw: str, project: Path) -> Path | None:
     path = Path(raw)
     path = (path if path.is_absolute() else project / path).resolve()
     try:
-        path.relative_to(project)
+        rel = path.relative_to(project)
     except ValueError:
+        return None
+    if rel.parts and rel.parts[0] == "repos":   # 业务仓库有自己的规则，不受 hub 审批约束
         return None
     return path
 

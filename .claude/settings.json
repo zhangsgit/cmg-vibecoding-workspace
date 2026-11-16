@@ -7,6 +7,8 @@
       "Bash(python3 scripts/vibe.py trace*)",
       "Bash(python3 scripts/vibe.py status*)",
       "Bash(python3 scripts/vibe.py new *)",
+      "Bash(python3 scripts/vibe.py repos status*)",
+      "Bash(python3 scripts/vibe.py repos sync*)",
       "Bash(git status*)",
       "Bash(git diff*)",
       "Bash(git log*)",

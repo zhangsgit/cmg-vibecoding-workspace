@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 .DS_Store
 .claude/settings.local.json
+
+# 业务仓库（nested 拓扑）：各自独立提交到自己的远端，hub 不跟踪
+/repos/*
+!/repos/README.md
