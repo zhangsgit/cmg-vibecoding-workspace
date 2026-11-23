@@ -285,3 +285,37 @@ def test_fetch_bad_url_raises(self):    # Source(proj, "/不存在").fetch() 抛
 - [ ] **Step 2**：打 tag `v1.0.0` → `41fd98d`，`v1.1.0` → 合并后的 `main` 提交。
 - [ ] **Step 3**：经人确认后推送 `main` 与两个 tag，并把远端默认分支改为 `main`（GitHub 设置，由人操作）。
 - [ ] **Step 4**：在已落地项目上执行 `framework adopt --version 1.0.0`、`framework upgrade --to 1.1.0`，产出 PR 交人评审——这是第一次真实验证。
+
+---
+
+## 演练记录（2026-11-23）
+
+在 `<scratch>/drill/` 下用临时副本演练首次真实升级路径（未在本仓库创建任何 tag / 提交）。
+
+### 命令
+
+```bash
+git clone -b feature/framework-upgrade <本仓库> <scratch>/drill/src
+git -C src tag v1.0.0 41fd98d && git -C src tag v1.1.0 HEAD        # 仅临时副本
+git -C src archive v1.0.0 | tar -x -C proj                         # v1.0.0 无 framework.yaml、无区块标记
+# proj：git init + 提交；standards/31-编码规范.md 末尾加一行；AGENTS.md 末尾追加「项目本地规则」；提交
+cp src/scripts/vibe.py src/scripts/vibe_framework.py proj/scripts/  # 引导：旧脚本没有 framework 命令；提交
+python3 scripts/vibe.py framework adopt --version 1.0.0 --source ../src
+python3 scripts/vibe.py framework status
+python3 scripts/vibe.py framework upgrade --to 1.1.0 --dry-run
+python3 scripts/vibe.py framework upgrade --to 1.1.0
+```
+
+### 关键输出
+
+- adopt：`已登记框架版本 1.0.0；与该版本不同的框架文件 3 个`：`scripts/vibe.py`（引导副本）、`standards/31-编码规范.md`、`AGENTS.md`。
+- dry-run 与正式升级报告一致：冲突 1（`AGENTS.md`）、合并 1（`scripts/vibe.py`）、新增 2、替换 31、保留本地 1（`standards/31-编码规范.md`）；「需人工迁移」列出 CHANGELOG 三条；自测与 lint：`codex_sync` 通过、`unittest` 通过、`lint` 失败（`config/repositories.yaml` 键与仓库名不一致，3 条，即待人工迁移项），报告注明「升级结果未回滚，请修复后再提交」。
+
+### 检查
+
+- ✅ 本地改动保留：`31-编码规范.md` 末行保留；`scripts/vibe.py` 自动合并。
+- ✅ `AGENTS.md` / `CLAUDE.md` / `.gitignore` 带上 `vibe:begin/end` 区块标记，本地追加的「项目本地规则」保留。
+- ⚠️ `AGENTS.md` 末尾本地追加与上游新增的「## 9. 项目补充规则」位于同一处，产生冲突标记，需人工保留两者（见下方发现）。
+- ✅ 报告列出「需人工迁移」三条；自测与 lint 结果写入报告。
+- ✅ `git status` 无 `config/`、`docs/` 改动；项目 `README.md` 未被触碰。
+- 发现：v1.0.0 的 `.gitignore` 未忽略 `.vibe/cache/`，adopt 后 `git add -A` 会把框架缓存仓库提交进项目（升级后 `.gitignore` 才带上忽略规则）。已在 `standards/README.md` 的 adopt 说明中提示先排除。

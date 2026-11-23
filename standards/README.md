@@ -105,9 +105,13 @@ VibeCoding 是一套可复用的**多 Agent AI 研发协作控制面模板**：�
 
 ```bash
 mkdir <project>-hub && cd <project>-hub && git init
-# 从框架源仓库取得 scripts/vibe.py 与 scripts/vibe_framework.py 后执行：
+# 先从框架源取得引导脚本（新目录里还没有 scripts/）：
+git clone --depth 1 --branch v1.1.0 <框架源地址> /tmp/vibe-src
+mkdir -p scripts && cp /tmp/vibe-src/scripts/vibe.py /tmp/vibe-src/scripts/vibe_framework.py scripts/
 python3 scripts/vibe.py framework init --source <框架源地址> [--version 1.1.0]
 ```
+
+引导脚本只是临时入口：`init` 会按所选版本写入该版本自带的 `scripts/vibe.py` 与 `scripts/vibe_framework.py`（覆盖引导副本）。
 
 `init` 按框架清单（`framework.yaml`）写入框架文件与 seed 文件（项目配置、项目概览、`README.md` 等，已存在的不覆盖），并生成 `.vibe/framework.lock` 记录版本；不指定 `--version` 时取最新版本。
 
@@ -115,9 +119,16 @@ python3 scripts/vibe.py framework init --source <框架源地址> [--version 1.1
 
 已经手工复制框架源（删除了 `examples/`、`media/`、`docs/superpowers/` 等只属于框架源的内容）的项目，补登记基线版本：
 
+旧版本（如 v1.0.0）自带的 `scripts/vibe.py` 没有 `framework` 命令，需先用新版脚本引导（演练验证过的做法）：
+
 ```bash
+git clone --depth 1 --branch v1.1.0 <框架源地址> /tmp/vibe-src
+cp /tmp/vibe-src/scripts/vibe.py /tmp/vibe-src/scripts/vibe_framework.py scripts/
+git add scripts && git commit -m "chore: 引入 framework 命令"   # 升级要求工作区干净
 python3 scripts/vibe.py framework adopt --version 1.0.0 --source <框架源地址>
 ```
+
+adopt 会生成 `.vibe/` 目录；旧版 `.gitignore` 没有忽略 `.vibe/cache/`，提交前先把它排除（`echo '.vibe/cache/' >> .git/info/exclude`），只提交 `.vibe/framework.lock`。
 
 `adopt` 只写锁定文件，并列出与该版本不同的框架文件（本地改过的文件升级时会三方合并）。
 
