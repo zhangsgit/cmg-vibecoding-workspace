@@ -517,5 +517,59 @@ class CliTest(Base):
         self.assertEqual(vibe.main(["--root", str(self.tmp), "lint"]), 0)
 
 
+sys.path.insert(0, str(ROOT / "tests"))
+import test_framework as _tf  # noqa: E402
+
+
+class FrameworkCliTest(_tf.SourceBase):
+    def setUp(self):
+        super().setUp()
+        self.release("1.0.0", {"framework.yaml": "version: 1.0.0\nowned:\n  - tools/**\n", "tools/a.txt": "a\n"})
+        self.release("1.1.0", {"framework.yaml": "version: 1.1.0\nowned:\n  - tools/**\n", "tools/a.txt": "a2\n"})
+
+    def run_cli(self, *argv):
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = vibe.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_status_without_lock_fails_with_hint(self):
+        code, _, err = self.run_cli("--root", str(self.proj), "framework", "status")
+        self.assertEqual(code, 1)
+        self.assertIn("framework adopt", err)
+
+    def test_init_works_without_project_yaml(self):
+        code, out, _ = self.run_cli("--root", str(self.proj), "framework", "init",
+                                    "--source", str(self.src), "--version", "1.0.0")
+        self.assertEqual(code, 0)
+        self.assertTrue((self.proj / "tools" / "a.txt").is_file())
+        code, out, _ = self.run_cli("--root", str(self.proj), "framework", "status")
+        self.assertEqual(code, 0)
+        self.assertIn("1.0.0", out)
+
+    def test_adopt_requires_source_without_lock(self):
+        code, _, err = self.run_cli("--root", str(self.proj), "framework", "adopt", "--version", "1.0.0")
+        self.assertEqual(code, 1)
+        self.assertIn("--source", err)
+
+    def test_upgrade_dry_run_and_apply(self):
+        self.init_project("1.0.0")
+        code, out, _ = self.run_cli("--root", str(self.proj), "framework", "upgrade", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("1.1.0", out)
+        self.assertEqual((self.proj / "tools" / "a.txt").read_text(), "a\n")
+        code, _, _ = self.run_cli("--root", str(self.proj), "framework", "upgrade", "--to", "1.1.0")
+        self.assertEqual(code, 0)
+        self.assertEqual((self.proj / "tools" / "a.txt").read_text(), "a2\n")
+
+    def test_adopt_uses_lock_source_by_default(self):
+        self.init_project("1.0.0")
+        code, _, _ = self.run_cli("--root", str(self.proj), "framework", "adopt", "--version", "1.1.0")
+        self.assertEqual(code, 0)
+        self.assertIn("1.1.0", (self.proj / ".vibe" / "framework.lock").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
