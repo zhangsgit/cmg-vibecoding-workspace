@@ -1,6 +1,10 @@
 """vibe_framework.py 单元测试：python3 -m unittest discover tests -v"""
 import importlib.util
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -21,6 +25,14 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(m.managed_blocks, ["AGENTS.md"])
         self.assertEqual(m.seed, {"config/project.yaml": "config/project.yaml",
                                   "README.md": "templates/project-README.md"})
+
+    def test_unknown_line_raises(self):
+        with self.assertRaises(vf.FrameworkError):
+            vf.parse_manifest("version: 1\n乱写一行\n")
+
+    def test_missing_version_raises(self):
+        with self.assertRaises(vf.FrameworkError):
+            vf.parse_manifest("owned:\n  - a\n")
 
     def test_match(self):
         self.assertTrue(vf.match("standards/**", "standards/a/b.md"))
@@ -48,9 +60,140 @@ class BlockTest(unittest.TestCase):
     def test_hash_comment_markers(self):
         self.assertEqual(vf.split_block("a\n# vibe:begin x\n/repos/*\n# vibe:end\nb\n")[1], "/repos/*\n")
 
+    def test_prose_mentioning_marker_is_not_marker(self):
+        text = "<!-- vibe:begin -->\n说明：`vibe:end` 标记\n其他\n<!-- vibe:end -->\n尾\n"
+        head, inner, tail = vf.split_block(text)
+        self.assertEqual(inner, "说明：`vibe:end` 标记\n其他\n")
+        self.assertTrue(tail.startswith("<!-- vibe:end -->"))
+
     def test_missing_or_unpaired(self):
         self.assertIsNone(vf.split_block("无标记\n"))
         self.assertIsNone(vf.split_block("<!-- vibe:begin -->\n只有开始\n"))
+
+
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+MANIFEST = "version: 1.1.0\nowned:\n  - standards/**\nmanaged_blocks:\n  - AGENTS.md\n"
+CHANGELOG = """# 变更日志
+
+## [1.2.0] - 2026-11-30
+### 新增
+- 新增 C
+### 需人工迁移
+- 迁移 X
+
+## [1.1.0] - 2026-11-23
+### 变更
+- 变更 B
+- 变更 B2
+
+## [1.0.0] - 2026-11-01
+### 新增
+- 初始
+"""
+
+
+def _run_git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+@unittest.skipUnless(shutil.which("git"), "需要 git")
+class SourceBase(unittest.TestCase):
+    """可复用夹具：self.src 为框架源仓库，self.proj 为项目目录；release() 提交并打 tag。"""
+
+    def setUp(self):
+        self._env = {k: os.environ.get(k) for k in GIT_ENV}
+        os.environ.update(GIT_ENV)
+        self._tmp = tempfile.mkdtemp()
+        self.src = Path(self._tmp) / "src"
+        self.proj = Path(self._tmp) / "proj"
+        self.src.mkdir()
+        self.proj.mkdir()
+        _run_git(self.src, "init", "--quiet")
+
+    def tearDown(self):
+        shutil.rmtree(self._tmp, ignore_errors=True)
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def release(self, version, files):
+        """files: 路径 -> 内容（str/bytes），None 表示删除。提交并打 v{version} tag。"""
+        for rel, content in files.items():
+            f = self.src / rel
+            if content is None:
+                f.unlink()
+                continue
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
+        _run_git(self.src, "add", "-A")
+        _run_git(self.src, "commit", "--quiet", "--allow-empty", "-m", f"release {version}")
+        _run_git(self.src, "tag", f"v{version}")
+
+
+class SourceTest(SourceBase):
+    def test_versions_files_read(self):
+        self.release("1.0.0", {"standards/a.md": "A1\n"})
+        self.release("1.1.0", {"framework.yaml": MANIFEST, "standards/a.md": "A2\n", "CHANGELOG.md": CHANGELOG})
+        s = vf.Source(self.proj, str(self.src))
+        s.fetch()
+        self.assertEqual(s.versions(), ["1.0.0", "1.1.0"])
+        self.assertEqual(s.read("1.0.0", "standards/a.md"), b"A1\n")
+        self.assertIsNone(s.read("1.0.0", "framework.yaml"))
+        self.assertEqual(s.manifest("1.0.0").owned, s.manifest("1.1.0").owned)
+        self.assertIn("standards/a.md", s.files("1.1.0"))
+        self.assertEqual(len(s.commit("1.1.0")), 40)
+        self.assertTrue((self.proj / ".vibe/cache/framework.git").is_dir())
+
+    def test_fetch_twice_picks_up_new_tag(self):
+        self.release("1.0.0", {"framework.yaml": MANIFEST})
+        s = vf.Source(self.proj, str(self.src))
+        s.fetch()
+        self.release("1.0.1", {"x": "1"})
+        s.fetch()
+        self.assertEqual(s.versions(), ["1.0.0", "1.0.1"])
+
+    def test_semver_sort(self):
+        for v in ("1.9.0", "1.10.0", "1.2.0"):
+            self.release(v, {"framework.yaml": MANIFEST, "f": v})
+        s = vf.Source(self.proj, str(self.src))
+        s.fetch()
+        self.assertEqual(s.versions(), ["1.2.0", "1.9.0", "1.10.0"])
+        self.assertEqual(vf.semver("1.10.0"), (1, 10, 0))
+
+    def test_changelog_range(self):
+        self.release("1.0.0", {"framework.yaml": MANIFEST})
+        self.release("1.1.0", {"x": "1"})
+        self.release("1.2.0", {"CHANGELOG.md": CHANGELOG})
+        s = vf.Source(self.proj, str(self.src))
+        s.fetch()
+        got = s.changelog("1.0.0", "1.2.0")
+        self.assertEqual({v for v, _, _ in got}, {"1.1.0", "1.2.0"})
+        self.assertIn(("1.2.0", "需人工迁移", ["迁移 X"]), got)
+        self.assertIn(("1.1.0", "变更", ["变更 B", "变更 B2"]), got)
+
+    def test_unknown_version_raises(self):
+        self.release("1.0.0", {"framework.yaml": MANIFEST})
+        s = vf.Source(self.proj, str(self.src))
+        s.fetch()
+        with self.assertRaises(vf.FrameworkError):
+            s.commit("9.9.9")
+
+    def test_no_manifest_anywhere_raises(self):
+        self.release("1.0.0", {"a": "1"})
+        s = vf.Source(self.proj, str(self.src))
+        s.fetch()
+        with self.assertRaises(vf.FrameworkError):
+            s.manifest("1.0.0")
+
+    def test_fetch_bad_url_raises(self):
+        s = vf.Source(self.proj, "/不存在")
+        with self.assertRaises(vf.FrameworkError):
+            s.fetch()
+        self.assertFalse((self.proj / ".vibe/cache/framework.git").exists())
 
 
 if __name__ == "__main__":

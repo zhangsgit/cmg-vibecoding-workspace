@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 class FrameworkError(Exception):
@@ -33,8 +36,10 @@ def parse_manifest(text: str) -> Manifest:
             continue
         stripped = line.strip()
         if not line[0].isspace() and not stripped.startswith("-"):
-            key, _, val = stripped.partition(":")
+            key, sep, val = stripped.partition(":")
             key, val = key.strip(), val.strip()
+            if not sep:
+                raise FrameworkError(f"清单中无法识别的行：{raw.strip()}")
             if val:
                 if key == "version":
                     m.version = val
@@ -43,7 +48,7 @@ def parse_manifest(text: str) -> Manifest:
                 section = key
             continue
         if section not in ("owned", "managed_blocks", "seed"):
-            continue
+            raise FrameworkError(f"清单中无法识别的行：{raw.strip()}")
         if stripped.startswith("-"):
             item = stripped[1:].strip()
             if section == "owned":
@@ -53,8 +58,14 @@ def parse_manifest(text: str) -> Manifest:
             else:
                 m.seed[item] = item
         elif section == "seed":
-            dst, _, src = stripped.partition(":")
+            dst, sep, src = stripped.partition(":")
+            if not sep:
+                raise FrameworkError(f"清单中无法识别的行：{raw.strip()}")
             m.seed[dst.strip()] = src.strip()
+        else:
+            raise FrameworkError(f"清单中无法识别的行：{raw.strip()}")
+    if not m.version:
+        raise FrameworkError("清单缺少 version")
     return m
 
 
@@ -90,12 +101,16 @@ def classify(m: Manifest, path: str) -> str:
 
 def split_block(text: str) -> tuple[str, str, str] | None:
     """按 vibe:begin / vibe:end 标记切分，返回（区块前含开始行, 区块内容, 结束行起的剩余部分）。
-    只识别关键字，不关心注释语法；无标记或标记不成对返回 None。"""
+    标记行：去掉前导空白后以 `<!--` 或 `#` 开头且含关键字；正文里提到关键字不算。无标记或不成对返回 None。"""
+    def is_marker(line: str, word: str) -> bool:
+        t = line.lstrip()
+        return (t.startswith("<!--") or t.startswith("#")) and word in t
+
     lines = text.splitlines(keepends=True)
-    begin = next((i for i, ln in enumerate(lines) if "vibe:begin" in ln), None)
+    begin = next((i for i, ln in enumerate(lines) if is_marker(ln, "vibe:begin")), None)
     if begin is None:
         return None
-    end = next((j for j in range(begin + 1, len(lines)) if "vibe:end" in lines[j]), None)
+    end = next((j for j in range(begin + 1, len(lines)) if is_marker(lines[j], "vibe:end")), None)
     if end is None:
         return None
     return "".join(lines[:begin + 1]), "".join(lines[begin + 1:end]), "".join(lines[end:])
@@ -108,3 +123,108 @@ def replace_block(text: str, inner: str) -> str:
         raise FrameworkError("文件中没有成对的 vibe:begin / vibe:end 标记")
     head, _, tail = parts
     return head + inner + tail
+
+
+CACHE_DIR = ".vibe/cache/framework.git"
+
+
+def semver(v: str) -> tuple[int, int, int]:
+    """把 `1.2.3` 解析为整数三元组；格式不合法抛 FrameworkError。"""
+    mt = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", v.strip())
+    if not mt:
+        raise FrameworkError(f"版本号格式不合法：{v}")
+    return int(mt.group(1)), int(mt.group(2)), int(mt.group(3))
+
+
+def _git(cwd: Path, *args: str, binary: bool = False):
+    """执行 git 命令，返回 stdout（文本或字节）；失败抛 FrameworkError。"""
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True)
+    if r.returncode != 0:
+        raise FrameworkError(f"git {' '.join(args)} 失败：{r.stderr.decode('utf-8', 'replace').strip()}")
+    return r.stdout if binary else r.stdout.decode("utf-8")
+
+
+class Source:
+    """框架源：以项目内的 bare 缓存仓库按版本（`v*` tag）读取框架文件。构造时不访问网络。"""
+
+    def __init__(self, root: Path, url: str):
+        self.root = Path(root)
+        self.url = url
+        self.cache = self.root / CACHE_DIR
+
+    def fetch(self) -> None:
+        """缓存不存在则 clone --bare，存在则 fetch；失败抛 FrameworkError，clone 失败不留半成品。"""
+        try:
+            if self.cache.is_dir():
+                _git(self.cache, "fetch", "--quiet", "--tags", "--force", "origin")
+                return
+            self.cache.parent.mkdir(parents=True, exist_ok=True)
+            r = subprocess.run(["git", "clone", "--bare", "--quiet", self.url, str(self.cache)],
+                               capture_output=True)
+            if r.returncode != 0:
+                shutil.rmtree(self.cache, ignore_errors=True)
+                raise FrameworkError(r.stderr.decode("utf-8", "replace").strip())
+        except FrameworkError as e:
+            raise FrameworkError(f"无法拉取框架源 {self.url}：{e}") from None
+
+    def versions(self) -> list[str]:
+        """所有 `v*` tag 去掉 v，按语义化版本升序；非语义化 tag 忽略。"""
+        out = _git(self.cache, "tag", "--list", "v*")
+        vs = []
+        for t in out.split():
+            try:
+                semver(t[1:])
+            except FrameworkError:
+                continue
+            vs.append(t[1:])
+        return sorted(vs, key=semver)
+
+    def commit(self, version: str) -> str:
+        try:
+            return _git(self.cache, "rev-parse", "--verify", "--quiet", f"v{version}^{{commit}}").strip()
+        except FrameworkError:
+            raise FrameworkError(f"框架源中没有版本 {version}") from None
+
+    def files(self, version: str) -> list[str]:
+        self.commit(version)
+        return _git(self.cache, "ls-tree", "-r", "--name-only", f"v{version}").splitlines()
+
+    def read(self, version: str, path: str) -> bytes | None:
+        """读取某版本下的文件字节；不存在返回 None。"""
+        self.commit(version)
+        r = subprocess.run(["git", "-C", str(self.cache), "show", f"v{version}:{path}"], capture_output=True)
+        return r.stdout if r.returncode == 0 else None
+
+    def manifest(self, version: str) -> Manifest:
+        """该版本有 framework.yaml 就用；否则回退到最新一个带清单的版本；都没有则抛错。"""
+        raw = self.read(version, "framework.yaml")
+        if raw is not None:
+            return parse_manifest(raw.decode("utf-8"))
+        for v in reversed(self.versions()):
+            raw = self.read(v, "framework.yaml")
+            if raw is not None:
+                return parse_manifest(raw.decode("utf-8"))
+        raise FrameworkError("框架源的任何版本都没有 framework.yaml")
+
+    def changelog(self, after: str, upto: str) -> list[tuple[str, str, list[str]]]:
+        """读取 upto 版本的 CHANGELOG.md，返回 after < 版本 <= upto 的 (版本, 小节名, 条目)。"""
+        raw = self.read(upto, "CHANGELOG.md")
+        if raw is None:
+            return []
+        lo, hi = semver(after), semver(upto)
+        result: list[tuple[str, str, list[str]]] = []
+        ver = section = None
+        for line in raw.decode("utf-8").splitlines():
+            mv = re.match(r"##\s*\[(\d+\.\d+\.\d+)\]", line)
+            if mv:
+                ver, section = mv.group(1), None
+                continue
+            ms = re.match(r"###\s*(.+?)\s*$", line)
+            if ms and ver:
+                section = ms.group(1)
+                if lo < semver(ver) <= hi:
+                    result.append((ver, section, []))
+                continue
+            if line.startswith("- ") and ver and section and lo < semver(ver) <= hi:
+                result[-1][2].append(line[2:].strip())
+        return result
