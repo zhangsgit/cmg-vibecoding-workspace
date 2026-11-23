@@ -11,12 +11,12 @@ argument-hint: <TASK-ID> [TASK-ID ...]
 1. 对每个任务：`python3 scripts/vibe.py gate TASK-xxx`；未通过 → 报告缺什么，停止该任务。
 2. 检查依赖任务是否 Done；未完成的放到后面。
 3. `/repo-sync <repo> TASK-xxx` 准备分支。
-4. 按任务卡 `repo` / `assignee` 调用 `frontend-dev` 或 `backend-dev` 子 Agent，分派消息：
+4. 按任务卡 `repo`（仓库名）在 `config/repositories.yaml` 中的 `owner_agent` 调用对应子 Agent（通常是 `frontend-dev` 或 `backend-dev`；与任务卡 `assignee` 不一致时停下问人类），分派消息：
    ```
    【任务】TASK-xxx：<标题>
    【目标】完成 covers 中的 TD，交付 PR 与实现报告
-   【必读】tasks/TASK-xxx.md；<TRD/API/UXD 路径>；standards/31-编码规范.md；<仓库>/AGENTS.md
-   【边界】只修改 <仓库>；不得修改契约与业务规则
+   【必读】tasks/TASK-xxx.md；<TRD/API/UXD 路径>；standards/31-编码规范.md；repos/<仓库名>/AGENTS.md
+   【边界】只修改 repos/<仓库名>；不得修改契约与业务规则
    【回传】状态 / 产出 / 摘要 / 验证 / 偏差 / 阻塞
    ```
    互不依赖、不同仓库的任务可并行分派；同一仓库同一文件区域的任务串行。

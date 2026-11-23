@@ -22,7 +22,7 @@ description: 把已批准的 TRD（或设计卡）拆解为可独立交付的 TA
    ```bash
    python3 scripts/vibe.py new TASK --title "<简述>" --refs <TRD-ID>
    ```
-   填写 `repo`、`covers`、`assignee`（frontend-dev / backend-dev / qa）、目标、输入文档、范围、验收标准、依赖。
+   填写 `repo`（仓库名）、`covers`、`assignee`（取该仓库的 `owner_agent`：frontend-dev / backend-dev / qa）、目标、输入文档、范围、验收标准、依赖。
 5. 输出任务依赖图与并行建议：
 
    ```

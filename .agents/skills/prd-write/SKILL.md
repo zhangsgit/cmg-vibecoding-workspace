@@ -19,7 +19,7 @@ description: 起草或修改 PRD（完整或轻量需求卡），包括 FR/BR/AC
    - 【必读】`standards/11-PRD规范.md`、`standards/02-文档通用规范.md`、`docs/project/overview.md`、上游 BRD
    - 【输入】人类原始诉求、已确认的答复
    - 【边界】只写 Why / What
-5. 回传后：`vibe.py lint`、`vibe.py gate <PRD-ID>`。
+5. 回传后：`vibe.py lint`、`vibe.py gate <PRD-ID>`（lint 会检查必填章节、AC 优先级、正文未决标记、需求章节模糊词）。
 6. **建议**同时调用 `qa`（只读）检查 AC 可测性、调用 `architect`（只读）检查技术可行性风险——各自只回传问题清单，由 product 统一修改。
 7. 汇总 Open TBD 给人类；回答后由 product 写回。
 8. 门禁通过：提示人类评审并执行 `python3 scripts/vibe.py approve PRD-xxx --by <姓名>`。

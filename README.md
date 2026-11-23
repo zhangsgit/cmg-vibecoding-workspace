@@ -64,7 +64,7 @@
 1. **复制**本仓库为 `<project>-hub`（控制面仓库），删除 `examples/`（可保留作参考）与 `docs/superpowers/`。
 2. **配置**：
    - `config/project.yaml`：项目名、拓扑（nested / sibling / monorepo，默认 nested）、各门禁审批人；
-   - `config/repositories.yaml`：业务仓库清单（地址、默认分支、本地路径，默认 `repos/<键>`）；
+   - `config/repositories.yaml`：业务仓库清单，键即仓库名（地址、默认分支、负责的开发 Agent），克隆到 `repos/<仓库名>`；
    - `docs/project/overview.md`：项目背景、术语、系统概览、全局技术约定（**所有 Agent 的共同上下文，务必认真写**）。
 3. **代码仓库**：执行 `python3 scripts/vibe.py repos sync` 把业务仓库批量克隆到 `repos/` 下（hub 通过 `.gitignore` 忽略它们，各仓库各自提交）。每个仓库根目录放入 `templates/repo/AGENTS.md`（补充技术栈、命令、约定）；使用 Claude Code 时再放入 `templates/repo/CLAUDE.md`（内容为 `@AGENTS.md`）。
 4. **GitHub**：替换 `.github/CODEOWNERS` 中的账号，开启 main 分支保护（PR + CI + 人类批准），AI 使用的凭证不授予合并权限。

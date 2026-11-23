@@ -28,19 +28,21 @@ def fm(**kw):
 PRD_BODY = """
 # PRD
 ## 1. 背景与目标
-## 2. 角色与场景
-## 3. 功能范围
-## 4. 功能需求
+## 2. 成功指标
+## 3. 角色与场景
+## 4. 功能范围
+## 5. 功能需求
 ### FR-001：数据来源配置
 ### FR-002：历史兼容
-## 5. 业务规则
-## 6. 异常与边界
-## 7. 验收标准
-#### AC-001（FR-001）：默认
-#### AC-002（FR-002）：兼容
-## 8. 非功能需求
-## 9. 依赖与风险
-## 10. 待确认事项
+## 6. 业务规则
+## 7. 状态模型
+## 8. 异常与边界
+## 9. 验收标准
+#### AC-001（FR-001，P0）：默认
+#### AC-002（FR-002，P1）：兼容
+## 10. 非功能需求
+## 11. 依赖与风险
+## 12. 待确认事项
 | 编号 | 问题 | 负责人 | 状态 | 结论 |
 |---|---|---|---|---|
 {tbd}
@@ -72,7 +74,7 @@ class Base(unittest.TestCase):
         (self.tmp / "config").mkdir()
         (self.tmp / "config" / "project.yaml").write_text("project: demo\n", encoding="utf-8")
         (self.tmp / "config" / "repositories.yaml").write_text(
-            "repositories:\n  backend:\n    name: demo-backend\n  frontend:\n    name: demo-frontend\n", encoding="utf-8")
+            "repositories:\n  demo-backend:\n    owner_agent: backend-dev\n  demo-frontend:\n    owner_agent: frontend-dev\n", encoding="utf-8")
         shutil.copytree(ROOT / "templates", self.tmp / "templates")
 
     def tearDown(self):
@@ -153,7 +155,7 @@ class LintTest(Base):
 
     def test_fr_without_ac(self):
         p = self.prd()
-        p.write_text(p.read_text(encoding="utf-8").replace("#### AC-002（FR-002）：兼容\n", ""), encoding="utf-8")
+        p.write_text(p.read_text(encoding="utf-8").replace("#### AC-002（FR-002，P1）：兼容\n", ""), encoding="utf-8")
         self.assertTrue(any("FR-002" in i and "AC" in i for i in vibe.lint(self.tmp)))
 
     def test_bad_status_and_id_mismatch(self):
@@ -167,6 +169,60 @@ class LintTest(Base):
         p = self.prd()
         p.write_text(p.read_text(encoding="utf-8") + "\n```\n### FR-009：示例\n```\n", encoding="utf-8")
         self.assertEqual(vibe.lint(self.tmp), [])
+
+
+class PrdQualityTest(Base):
+    """PRD 写作检查：AC 优先级、正文未决标记、模糊词；已定稿文档豁免。"""
+
+    def draft_prd(self, extra="", replace=None):
+        p = self.prd(status="InReview", approvers=())
+        text = p.read_text(encoding="utf-8")
+        if replace:
+            text = text.replace(*replace)
+        p.write_text(text + extra, encoding="utf-8")
+        return [i for i in vibe.lint(self.tmp) if "PRD-001" in i]
+
+    def test_clean_draft_passes(self):
+        self.assertEqual(self.draft_prd(), [])
+
+    def test_ac_without_priority(self):
+        issues = self.draft_prd(replace=("#### AC-001（FR-001，P0）", "#### AC-001（FR-001）"))
+        self.assertTrue(any("AC-001" in i and "优先级" in i for i in issues))
+
+    def test_unresolved_markers_in_body(self):
+        body = ("## 13. 补充\n通知渠道 TBC\n是否分页？\nTODO 补充\n待确认：时间窗\n")
+        issues = self.draft_prd(extra=body)
+        for word in ["TBC", "？", "TODO", "待确认"]:
+            self.assertTrue(any(f"「{word}」" in i for i in issues), word)
+
+    def test_unresolved_allowed_in_tbd_table_code_url_and_refs(self):
+        body = ("| TBD-001 | 是否分页？ | 产品 | Closed | 不分页 |\n"
+                "## 13. 补充\n见 TBD-001；搜索地址 `/search?q=x`，参考 https://a.com/s?q=1\n")
+        self.assertEqual(self.draft_prd(extra=body), [])
+
+    def test_vague_words_in_requirement_sections(self):
+        issues = self.draft_prd(replace=("### FR-002：历史兼容", "### FR-002：历史兼容\n系统应合理处理历史数据"))
+        self.assertTrue(any("模糊词「合理」" in i for i in issues))
+
+    def test_vague_words_allowed_in_background(self):
+        issues = self.draft_prd(replace=("## 1. 背景与目标", "## 1. 背景与目标\n现有流程不够灵活"))
+        self.assertEqual(issues, [])
+
+    def test_new_sections_required_for_draft(self):
+        issues = self.draft_prd(replace=("## 7. 状态模型\n", ""))
+        self.assertTrue(any("状态模型" in i for i in issues))
+
+    def test_frozen_prd_exempt_from_new_checks(self):
+        p = self.prd()  # Approved
+        text = p.read_text(encoding="utf-8").replace("## 2. 成功指标\n", "").replace("（FR-001，P0）", "（FR-001）")
+        p.write_text(text + "## 13. 补充\n通知渠道 TBC\n", encoding="utf-8")
+        self.assertEqual(vibe.lint(self.tmp), [])
+
+    def test_lite_prd_checks_priority(self):
+        self.write("docs/prd/PRD-002.md", fm(id="PRD-002", title="x", type="PRD", status="Draft", owner="a",
+                                             track="lite", updated="2026-11-16")
+                   + "## 1. 需求描述\n### FR-001：x\n## 2. 验收标准\n#### AC-001（FR-001）：x\n## 3. 待确认事项\n")
+        self.assertTrue(any("PRD-002" in i and "优先级" in i for i in vibe.lint(self.tmp)))
 
 
 class GateTest(Base):
@@ -286,7 +342,7 @@ class TraceStatusTest(Base):
         self.prd()
         self.trd(tds=(("TD-001-01", "FR-001"),))
         self.write("tasks/TASK-001.md", fm(id="TASK-001", title="t", type="TASK", status="Done", owner="o",
-                                           refs=["TRD-001"], covers=["TD-001-01"], repo="backend",
+                                           refs=["TRD-001"], covers=["TD-001-01"], repo="demo-backend",
                                            updated="2026-11-16") + TASK_BODY)
         self.write("docs/testing/TEST-001.md", fm(id="TEST-001", title="t", type="TEST", status="Draft", owner="qa",
                                                   refs=["PRD-001"], updated="2026-11-16")
@@ -334,13 +390,13 @@ class ReposTest(Base):
         self._env = {k: os.environ.get(k) for k in GIT_ENV}
         os.environ.update(GIT_ENV)
         self.remotes = Path(tempfile.mkdtemp())
-        self.urls = {k: self.make_remote(k) for k in ("backend", "frontend", "qa")}
+        self.urls = {k: self.make_remote(k) for k in ("leave-server", "leave-web", "leave-qa")}
         self.write("config/project.yaml", "project: demo\ntopology: nested\n")
         self.write("config/repositories.yaml",
                    "# 注释\nrepositories:\n"
-                   f"  backend:\n    url: {self.urls['backend']}   # 后端\n    default_branch: main\n    local_path: repos/backend\n"
-                   f"  frontend:\n    url: {self.urls['frontend']}\n    default_branch: main\n"
-                   f"  qa:\n    url: {self.urls['qa']}\n    optional: true\n")
+                   f"  leave-server:\n    url: {self.urls['leave-server']}   # 后端\n    default_branch: main\n    local_path: repos/leave-server\n"
+                   f"  leave-web:\n    url: {self.urls['leave-web']}\n    default_branch: main\n"
+                   f"  leave-qa:\n    url: {self.urls['leave-qa']}\n    optional: true\n")
 
     def tearDown(self):
         for k, v in self._env.items():
@@ -369,26 +425,26 @@ class ReposTest(Base):
 
     def test_load_repos_fields_and_default_path(self):
         repos = vibe.load_repos(self.tmp)
-        self.assertEqual(list(repos), ["backend", "frontend", "qa"])
-        self.assertEqual(repos["backend"]["url"], self.urls["backend"])
-        self.assertEqual(repos["qa"]["optional"], "true")
+        self.assertEqual(list(repos), ["leave-server", "leave-web", "leave-qa"])
+        self.assertEqual(repos["leave-server"]["url"], self.urls["leave-server"])
+        self.assertEqual(repos["leave-qa"]["optional"], "true")
         paths = {k: p for k, _, p in vibe.repo_targets(self.tmp)}
-        self.assertEqual(set(paths), {"backend", "frontend"})
-        self.assertEqual(paths["frontend"], (self.tmp / "repos/frontend").resolve())
+        self.assertEqual(set(paths), {"leave-server", "leave-web"})
+        self.assertEqual(paths["leave-web"], (self.tmp / "repos/leave-web").resolve())
 
     def test_sync_clones_then_fast_forwards_and_keeps_dirty(self):
         lines, ok = vibe.repos_sync(self.tmp)
         self.assertTrue(ok, lines)
-        self.assertTrue((self.tmp / "repos/backend/a.txt").is_file())
-        self.assertFalse((self.tmp / "repos/qa").exists())
-        new = self.commit(self.remotes / "backend-seed", "a.txt", "v2")
-        (self.tmp / "repos/frontend/a.txt").write_text("本地改动", encoding="utf-8")
+        self.assertTrue((self.tmp / "repos/leave-server/a.txt").is_file())
+        self.assertFalse((self.tmp / "repos/leave-qa").exists())
+        new = self.commit(self.remotes / "leave-server-seed", "a.txt", "v2")
+        (self.tmp / "repos/leave-web/a.txt").write_text("本地改动", encoding="utf-8")
         lines, ok = vibe.repos_sync(self.tmp)
-        self.assertEqual(git(self.tmp / "repos/backend", "rev-parse", "HEAD"), new)
+        self.assertEqual(git(self.tmp / "repos/leave-server", "rev-parse", "HEAD"), new)
         self.assertIn("未提交改动", "\n".join(lines))
-        self.assertEqual((self.tmp / "repos/frontend/a.txt").read_text(encoding="utf-8"), "本地改动")
+        self.assertEqual((self.tmp / "repos/leave-web/a.txt").read_text(encoding="utf-8"), "本地改动")
         lines, ok = vibe.repos_sync(self.tmp, include_optional=True)
-        self.assertTrue((self.tmp / "repos/qa/a.txt").is_file())
+        self.assertTrue((self.tmp / "repos/leave-qa/a.txt").is_file())
 
     def test_sync_unknown_key_and_monorepo(self):
         with self.assertRaises(vibe.VibeError):
@@ -398,52 +454,56 @@ class ReposTest(Base):
             vibe.repos_sync(self.tmp)
 
     def test_status_table(self):
-        vibe.repos_sync(self.tmp, ["backend"])
+        vibe.repos_sync(self.tmp, ["leave-server"])
         out = vibe.repos_status(self.tmp)
-        self.assertIn("| backend | repos/backend | main |", out)
-        self.assertIn("| frontend | repos/frontend | 未克隆 |", out)
+        self.assertIn("| leave-server | repos/leave-server | main |", out)
+        self.assertIn("| leave-web | repos/leave-web | 未克隆 |", out)
         self.assertIn("领先 0 / 落后 0", out)
 
     def test_lock_requires_clean_and_pushed(self):
         vibe.repos_sync(self.tmp)
-        (self.tmp / "repos/backend/a.txt").write_text("脏", encoding="utf-8")
+        (self.tmp / "repos/leave-server/a.txt").write_text("脏", encoding="utf-8")
         with self.assertRaisesRegex(vibe.VibeError, "未提交改动"):
             vibe.repos_lock(self.tmp)
-        git(self.tmp / "repos/backend", "checkout", "-q", "--", "a.txt")
-        self.commit(self.tmp / "repos/backend", "b.txt", "local", push=False)
+        git(self.tmp / "repos/leave-server", "checkout", "-q", "--", "a.txt")
+        self.commit(self.tmp / "repos/leave-server", "b.txt", "local", push=False)
         with self.assertRaisesRegex(vibe.VibeError, "尚未推送"):
             vibe.repos_lock(self.tmp)
 
     def test_lock_then_checkout_restores_versions(self):
         vibe.repos_sync(self.tmp)
-        sha = git(self.tmp / "repos/backend", "rev-parse", "HEAD")
+        sha = git(self.tmp / "repos/leave-server", "rev-parse", "HEAD")
         lock = vibe.repos_lock(self.tmp, "REL-001")
         text = lock.read_text(encoding="utf-8")
-        self.assertIn(f"backend: {sha}", text)
+        self.assertIn(f"leave-server: {sha}", text)
         self.assertIn("release: REL-001", text)
-        self.assertNotIn("qa:", text)
-        self.commit(self.remotes / "backend-seed", "a.txt", "v2")
+        self.assertNotIn("leave-qa:", text)
+        self.commit(self.remotes / "leave-server-seed", "a.txt", "v2")
         vibe.repos_sync(self.tmp)
-        self.assertNotEqual(git(self.tmp / "repos/backend", "rev-parse", "HEAD"), sha)
+        self.assertNotEqual(git(self.tmp / "repos/leave-server", "rev-parse", "HEAD"), sha)
         lines, ok = vibe.repos_checkout(self.tmp)
         self.assertTrue(ok, lines)
-        self.assertEqual(git(self.tmp / "repos/backend", "rev-parse", "HEAD"), sha)
+        self.assertEqual(git(self.tmp / "repos/leave-server", "rev-parse", "HEAD"), sha)
 
     def test_lint_repos(self):
         self.assertEqual(vibe.lint_repos(self.tmp), [])
         self.write("config/project.yaml", "project: demo\ntopology: weird\n")
         self.assertIn("topology", vibe.lint_repos(self.tmp)[0])
         self.write("config/project.yaml", "project: demo\ntopology: nested\n")
-        self.write("config/repositories.yaml", "repositories:\n  backend:\n    local_path: ../backend\n")
-        self.assertIn("repos/", vibe.lint_repos(self.tmp)[0])
-        self.write("config/repositories.yaml", "repositories:\n  backend:\n    url: x\n")
+        self.write("config/repositories.yaml", "repositories:\n  leave-server:\n    local_path: ../leave-server\n")
+        self.assertIn("repos/leave-server", vibe.lint_repos(self.tmp)[0])
+        self.write("config/repositories.yaml", "repositories:\n  backend:\n    url: git@github.com:org/leave-server.git\n")
+        self.assertIn("仓库名 leave-server", vibe.lint_repos(self.tmp)[0])
+        self.write("config/repositories.yaml", "repositories:\n  leave-server:\n    url: https://github.com/org/leave-server\n")
+        self.assertEqual(vibe.lint_repos(self.tmp), [])
+        self.write("config/repositories.yaml", "repositories:\n  leave-server:\n    url: git@github.com:org/leave-server.git\n")
         git(self.tmp, "init", "-q")
         self.assertTrue(any(".gitignore" in i for i in vibe.lint_repos(self.tmp)))
         self.write(".gitignore", "/repos/*\n!/repos/README.md\n")
         self.write("repos/README.md", "说明")
         self.assertEqual(vibe.lint_repos(self.tmp), [])
-        self.write("repos/backend.txt", "误提交")
-        git(self.tmp, "add", "-f", "repos/backend.txt")
+        self.write("repos/leave-server.txt", "误提交")
+        git(self.tmp, "add", "-f", "repos/leave-server.txt")
         self.assertTrue(any("误跟踪" in i for i in vibe.lint_repos(self.tmp)))
 
 

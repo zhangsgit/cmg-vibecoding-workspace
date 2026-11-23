@@ -38,8 +38,8 @@
 ```
 【任务】TASK-012：实现栏目数据来源字段的后端保存与查询
 【目标】完成 TD-001-01、TD-001-02，交付 PR 与实现报告
-【必读】tasks/TASK-012.md；docs/trd/TRD-001.md；standards/31-编码规范.md；repos/backend/AGENTS.md
-【边界】只修改 repos/backend；不得修改 API 契约 docs/api/API-001.md
+【必读】tasks/TASK-012.md；docs/trd/TRD-001.md；standards/31-编码规范.md；repos/my-project-server/AGENTS.md
+【边界】只修改 repos/my-project-server；不得修改 API 契约 docs/api/API-001.md
 【回传】按第 5 节格式
 ```
 

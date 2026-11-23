@@ -57,8 +57,8 @@ REQUIRED_KEYS = ["id", "title", "type", "status", "owner", "updated"]
 
 REQUIRED_SECTIONS = {
     "BRD": ["背景", "目标", "用户与价值", "新闻稿", "FAQ", "范围", "成功指标", "风险", "待确认事项"],
-    "PRD": ["背景与目标", "角色与场景", "功能范围", "功能需求", "业务规则", "异常与边界", "验收标准",
-            "非功能需求", "依赖与风险", "待确认事项"],
+    "PRD": ["背景与目标", "成功指标", "角色与场景", "功能范围", "功能需求", "业务规则", "状态模型", "异常与边界",
+            "验收标准", "非功能需求", "依赖与风险", "待确认事项"],
     "PRD-lite": ["需求描述", "验收标准", "待确认事项"],
     "UXD": ["设计目标", "信息架构", "用户流程", "页面清单", "页面状态", "交互规则", "文案", "待确认事项"],
     "TRD": ["设计目标", "现状分析", "影响范围", "总体设计", "详细设计", "接口契约", "数据设计", "异常处理",
@@ -82,6 +82,19 @@ FR_REF_RE = re.compile(r"\b(?:FR|NFR)-\d{3}\b")
 BUG_REF_RE = re.compile(r"\bBUG-\d{3}\b")
 FENCE_RE = re.compile(r"^```.*?^```", re.M | re.S)
 COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
+
+# PRD 写作质量检查（standards/11-PRD规范.md 规则三、六、十一）
+FROZEN_STATUSES = {"Approved", "Superseded", "Deprecated"}   # 已定稿文档不做新增的写作检查，避免升级规范后被迫 reopen
+PRD_NEW_SECTIONS = {"成功指标", "状态模型"}                     # 规范升级新增的章节，同上
+AC_PRIORITY_RE = re.compile(r"(?<![A-Za-z0-9])P[0-2](?![0-9])")
+INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+URL_RE = re.compile(r"https?://[^\s)>|]+")
+UNRESOLVED_RE = re.compile(r"(?<![A-Za-z])(?:TBC|TBA|TODO|TBD(?![-A-Za-z]))(?![A-Za-z])|待定|待确认|待讨论|待补充|[？?]")
+VAGUE_WORDS = ["合理", "适当", "尽量", "尽可能", "灵活", "友好", "及时", "酌情", "视情况", "必要时", "若干", "大概",
+               "一般情况下", "等等"]
+VAGUE_RE = re.compile("|".join(VAGUE_WORDS))
+UNRESOLVED_SKIP_SECTIONS = ("待确认事项", "变更记录")
+VAGUE_CHECK_SECTIONS = ("需求描述", "功能需求", "业务规则", "状态模型", "异常与边界", "验收标准", "非功能需求")
 
 
 class VibeError(Exception):
@@ -187,6 +200,44 @@ def table_rows(text: str, first_cell: str) -> list[list[str]]:
 
 def h2_titles(text: str) -> list[str]:
     return [m.group(1).strip() for m in re.finditer(r"^##\s+(.+)$", text, re.M)]
+
+
+def h2_sections(text: str) -> list[tuple[str, str]]:
+    """按二级标题切分：[(标题, 正文)]；第一个二级标题之前的内容标题为空串。"""
+    parts = re.split(r"^##\s+(.+)$", text, flags=re.M)
+    out = [("", parts[0])]
+    for i in range(1, len(parts) - 1, 2):
+        out.append((parts[i].strip(), parts[i + 1]))
+    return out
+
+
+def _scan_lines(text: str, pattern: re.Pattern) -> list[tuple[str, str]]:
+    """返回 [(命中词, 所在行)]；忽略标题行、行内代码与 URL。"""
+    hits = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        plain = URL_RE.sub("", INLINE_CODE_RE.sub("", line))
+        m = pattern.search(plain)
+        if m:
+            hits.append((m.group(0), line.strip()[:60]))
+    return hits
+
+
+def prd_quality_issues(doc: Doc) -> list[str]:
+    """PRD 写作检查：AC 优先级、正文未决标记、需求章节模糊词。"""
+    out = []
+    for ac, refs in AC_DEF_RE.findall(doc.clean):
+        if not AC_PRIORITY_RE.search(refs):
+            out.append(f"{ac} 未标注优先级（格式：#### {ac}（{refs.strip() or 'FR-001'}，P0）：标题，可选 P0 / P1 / P2）")
+    for title, text in h2_sections(doc.clean):
+        if not any(k in title for k in UNRESOLVED_SKIP_SECTIONS):
+            for word, line in _scan_lines(text, UNRESOLVED_RE):
+                out.append(f"正文出现未决标记「{word}」，请移入待确认事项表并引用 TBD 编号：{line}")
+        if any(k in title for k in VAGUE_CHECK_SECTIONS):
+            for word, line in _scan_lines(text, VAGUE_RE):
+                out.append(f"「{title}」中出现模糊词「{word}」，请改为可判断的条件或数值：{line}")
+    return out
 
 
 def open_tbds(doc: Doc) -> list[list[str]]:
@@ -340,7 +391,10 @@ def lint_doc(doc: Doc, all_ids: dict[str, Doc], root: Path) -> list[str]:
 
     key = f"{doc.type}-lite" if doc.lite and f"{doc.type}-lite" in REQUIRED_SECTIONS else doc.type
     titles = h2_titles(doc.clean)
+    frozen = doc.status in FROZEN_STATUSES
     for sec in REQUIRED_SECTIONS.get(key, []):
+        if frozen and doc.type == "PRD" and sec in PRD_NEW_SECTIONS:
+            continue
         if not any(sec in t for t in titles):
             err(f"缺少必填章节「{sec}」")
 
@@ -355,7 +409,10 @@ def lint_doc(doc: Doc, all_ids: dict[str, Doc], root: Path) -> list[str]:
         covered = {f for _, refs in acs for f in FR_REF_RE.findall(refs)}
         for f in frs:
             if f.startswith("FR-") and f not in covered:
-                err(f"{f} 没有对应的验收标准 AC（格式：#### AC-001（{f}）：标题）")
+                err(f"{f} 没有对应的验收标准 AC（格式：#### AC-001（{f}，P0）：标题）")
+        if not frozen:
+            for msg in prd_quality_issues(doc):
+                err(msg)
     if doc.type == "TRD":
         tds = [m.group(1) for m in TD_DEF_RE.finditer(doc.clean)]
         for dup in sorted({t for t in tds if tds.count(t) > 1}):
@@ -795,6 +852,12 @@ def repos_checkout(root: Path, lock_path: Path | None = None) -> tuple[list[str]
     return lines, ok
 
 
+def repo_name(url: str) -> str:
+    """从仓库地址取仓库名：git@github.com:org/leave-web.git、https://.../leave-web → leave-web。"""
+    m = re.search(r"([^/:]+?)(?:\.git)?/?$", url.strip())
+    return m.group(1) if m else ""
+
+
 def lint_repos(root: Path) -> list[str]:
     """拓扑与仓库清单的一致性；nested 拓扑下检查 hub 没有误跟踪业务仓库。"""
     topo = topology(root)
@@ -804,9 +867,12 @@ def lint_repos(root: Path) -> list[str]:
         return []
     issues = []
     for key, cfg in (load_repos(root) or {}).items():
-        lp = cfg.get("local_path", f"repos/{key}")
-        if not lp.startswith("repos/"):
-            issues.append(f"config/repositories.yaml: {key}.local_path 为 {lp}，nested 拓扑下应位于 repos/ 下")
+        name = repo_name(cfg.get("url", ""))
+        if name and name != key:
+            issues.append(f"config/repositories.yaml: 键 {key} 应与仓库名 {name} 一致（repos/ 下按仓库名组织）")
+        lp = cfg.get("local_path", f"repos/{key}").rstrip("/")
+        if lp != f"repos/{key}":
+            issues.append(f"config/repositories.yaml: {key}.local_path 为 {lp}，nested 拓扑下应为 repos/{key}（可删除该字段）")
     if _git(root, "rev-parse", "--is-inside-work-tree", check=False) == "true":
         tracked = [f for f in _git(root, "ls-files", "--", "repos", check=False).splitlines()
                    if f and f != "repos/README.md"]
@@ -844,7 +910,7 @@ def main(argv=None) -> int:
     p.add_argument("--reason", required=True)
     p = sub.add_parser("repos", help="业务仓库：sync / status / lock / checkout")
     p.add_argument("action", choices=["sync", "status", "lock", "checkout"])
-    p.add_argument("keys", nargs="*", help="仓库键（仅 sync 使用，默认全部非 optional 仓库）")
+    p.add_argument("keys", nargs="*", help="仓库名（仅 sync 使用，默认全部非 optional 仓库）")
     p.add_argument("--all", action="store_true", help="sync 时包含 optional 仓库")
     p.add_argument("--release", default="", help="lock 时记录对应的 REL-ID")
     p.add_argument("--lock", default="", help="checkout 使用的锁定文件，默认 repos.lock")

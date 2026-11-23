@@ -1,12 +1,10 @@
 repositories:
-  frontend:
-    name: demo-frontend
+  demo-frontend:
     url: git@github.com:your-org/demo-frontend.git
     default_branch: main
-    local_path: repos/frontend
+    owner_agent: frontend-dev
 
-  backend:
-    name: demo-backend
+  demo-backend:
     url: git@github.com:your-org/demo-backend.git
     default_branch: main
-    local_path: repos/backend
+    owner_agent: backend-dev

@@ -61,7 +61,7 @@ python3 scripts/vibe.py repos status                              # 各业务仓
 python3 scripts/vibe.py repos lock --release REL-001              # 发布时锁定各仓库提交（写入 repos.lock）
 ```
 
-业务仓库在 `repos/<键>/` 下，各自是独立 git 仓库：对它们执行 git 操作用 `git -C repos/<键> ...`，不要在 hub 根目录提交业务代码。
+业务仓库按仓库名放在 `repos/<仓库名>/` 下（不按前端 / 后端分类），各自是独立 git 仓库：对它们执行 git 操作用 `git -C repos/<仓库名> ...`，不要在 hub 根目录提交业务代码。
 
 `approve` / `reopen` 只能由人类在终端执行，hooks 会拦截 Agent 的调用。
 

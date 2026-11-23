@@ -8,7 +8,7 @@ assignee: backend-dev
 refs: [TRD-001]
 covers: [TD-001-01, TD-001-02, TD-001-04]
 track: full
-repo: backend
+repo: demo-backend
 updated: 2026-11-16
 ---
 
@@ -21,7 +21,7 @@ updated: 2026-11-16
 ## 2. 输入文档
 
 - docs/trd/TRD-001-channel-data-source.md（TD-001-01 / 02 / 04、接口契约、数据设计）
-- ../demo-backend/AGENTS.md
+- repos/demo-backend/AGENTS.md
 
 ## 3. 范围
 

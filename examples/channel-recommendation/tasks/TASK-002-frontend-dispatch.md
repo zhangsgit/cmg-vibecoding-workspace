@@ -8,7 +8,7 @@ assignee: frontend-dev
 refs: [TRD-001]
 covers: [TD-001-03]
 track: full
-repo: frontend
+repo: demo-frontend
 updated: 2026-11-16
 ---
 
@@ -22,7 +22,7 @@ updated: 2026-11-16
 
 - docs/trd/TRD-001-channel-data-source.md（TD-001-03、接口契约）
 - docs/adr/ADR-0001-frontend-render-dispatch.md
-- ../demo-frontend/AGENTS.md
+- repos/demo-frontend/AGENTS.md
 
 ## 3. 范围
 
