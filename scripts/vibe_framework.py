@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -247,6 +248,9 @@ def read_lock(root: Path) -> dict[str, str]:
         key, sep, val = line.partition(":")
         if sep:
             data[key.strip()] = val.strip()
+    missing = [k for k in ("source", "version") if not data.get(k)]
+    if missing:
+        raise FrameworkError(f"锁定文件缺少字段 {'、'.join(missing)}：{LOCK}")
     return data
 
 
@@ -370,3 +374,251 @@ def status(root: Path) -> str:
     lines.append("受管区块被改过：" + ("" if managed else "无"))
     lines += [f"  - {p}" for p in managed]
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- upgrade
+
+ACTIONS = ("冲突", "合并", "保留并警告", "新增", "替换", "删除", "保留本地")  # 报告中的排列顺序
+ACTION_TITLES = {
+    "冲突": "冲突（已写入冲突标记，需人工解决）",
+    "合并": "合并（本地改过且已自动合并，请重点评审）",
+    "保留并警告": "保留并警告（本地有改动，未处理，请人工确认）",
+    "新增": "新增",
+    "替换": "替换（本地未改过，直接更新为上游）",
+    "删除": "删除（上游已删除，本地未改过）",
+    "保留本地": "保留本地（本地改过，上游未变）",
+}
+MIGRATION = "需人工迁移"
+
+
+@dataclass
+class Change:
+    path: str
+    action: str  # 取值见 ACTIONS
+    note: str = ""
+    content: bytes | None = field(default=None, repr=False, compare=False)  # 要写入的内容；删除 / 不写时为 None
+
+
+def merge3(local: bytes, base: bytes, upstream: bytes, labels: tuple[str, str, str]) -> tuple[bytes, bool]:
+    """用 git merge-file 三方合并，返回（结果, 是否有冲突）；任一侧不是 UTF-8 文本则返回（local, True）。"""
+    try:
+        for b in (local, base, upstream):
+            b.decode("utf-8")
+    except UnicodeDecodeError:
+        return local, True
+    with tempfile.TemporaryDirectory() as d:
+        paths = []
+        for name, data in (("local", local), ("base", base), ("upstream", upstream)):
+            p = Path(d) / name
+            p.write_bytes(data)
+            paths.append(str(p))
+        r = subprocess.run(["git", "merge-file", "-p", "-L", labels[0], "-L", labels[1], "-L", labels[2], *paths],
+                           capture_output=True)
+    if r.returncode < 0 or r.returncode > 127:
+        raise FrameworkError(f"git merge-file 失败：{r.stderr.decode('utf-8', 'replace').strip()}")
+    return r.stdout, r.returncode > 0
+
+
+def _merged(local: bytes, base: bytes, upstream: bytes, labels) -> tuple[str, bytes, str]:
+    result, conflict = merge3(local, base, upstream, labels)
+    if not conflict:
+        return "合并", result, ""
+    if result == local:
+        return "冲突", local, "二进制或非 UTF-8 文件，保留本地内容，需人工处理"
+    return "冲突", result, ""
+
+
+def _decide(local: bytes | None, base: bytes | None, upstream: bytes | None,
+            labels: tuple[str, str, str]) -> tuple[str, bytes | None, str] | None:
+    """按决策表比较三方内容（None 表示不存在），返回（action, 要写入的内容, 说明）；无需记录时返回 None。"""
+    if base is None:
+        if upstream is None or local == upstream:
+            return None
+        if local is None:
+            return "新增", upstream, ""
+        action, content, note = _merged(local, b"", upstream, labels)
+        return action, content, note or "本地已有同名文件，按空基线合并"
+    if upstream is None:
+        if local is None:
+            return None
+        if local == base:
+            return "删除", None, ""
+        return "保留并警告", None, "上游已删除该文件，本地改过，未删除"
+    if local == base:
+        return None if upstream == base else ("替换", upstream, "")
+    if upstream == base:
+        return "保留本地", None, ""
+    if local is None:
+        return "保留并警告", None, "本地已删除该文件，上游有更新，未恢复"
+    return _merged(local, base, upstream, labels)
+
+
+def _decide_managed(path: str, local: bytes | None, base: bytes | None, upstream: bytes | None,
+                    labels: tuple[str, str, str]) -> tuple[str, bytes | None, str] | None:
+    """受管区块文件：基线有标记时只对区块内容套用决策表；基线无标记按整文件处理。"""
+    bparts = split_block(base.decode("utf-8", "replace")) if base is not None else None
+    if bparts is None:
+        return _decide(local, base, upstream, labels)
+    lparts = split_block(local.decode("utf-8", "replace")) if local is not None else None
+    if lparts is None:
+        raise FrameworkError(f"{path} 中找不到 vibe:begin / vibe:end 受管区块标记（基线版本有），"
+                             "请先恢复标记再升级；未写入任何文件")
+    if upstream is None:
+        return "保留并警告", None, "上游已移除该受管文件，本地未动"
+    uparts = split_block(upstream.decode("utf-8", "replace"))
+    if uparts is None:
+        return "保留并警告", None, "上游版本中该文件没有受管区块标记，本地未动"
+    res = _decide(lparts[1].encode("utf-8"), bparts[1].encode("utf-8"), uparts[1].encode("utf-8"), labels)
+    if res is None:
+        return None
+    action, inner, note = res
+    content = None if inner is None else (lparts[0] + inner.decode("utf-8", "replace") + lparts[2]).encode("utf-8")
+    return action, content, note
+
+
+def _framework_paths(src: Source, version: str, m: Manifest) -> set[str]:
+    return {p for p in src.files(version) if classify(m, p) in ("owned", "managed")}
+
+
+def plan_upgrade(root: Path, src: Source, base: str, target: str) -> list[Change]:
+    """计算从 base 升级到 target 的逐文件处理方案，不写任何文件；受管标记缺失等会中止的情况在此抛错。"""
+    root = Path(root)
+    mb, mt = src.manifest(base), src.manifest(target)
+    in_base = _framework_paths(src, base, mb)
+    in_target = _framework_paths(src, target, mt)
+    target_files = set(src.files(target))
+    labels = ("本地", f"v{base}", f"v{target}")
+    changes: list[Change] = []
+    for path in sorted(in_base | in_target):
+        if path in target_files and path not in in_target:
+            continue  # 新版本把它划给了 seed / 项目层：不再由框架管理
+        f = root / path
+        local = f.read_bytes() if f.is_file() else None
+        old = src.read(base, path) if path in in_base else None
+        new = src.read(target, path) if path in in_target else None
+        kind = classify(mt, path) if path in in_target else classify(mb, path)
+        if kind == "managed":
+            res = _decide_managed(path, local, old, new, labels)
+        else:
+            res = _decide(local, old, new, labels)
+        if res is not None:
+            changes.append(Change(path, res[0], res[2], res[1]))
+    return changes
+
+
+def _apply(root: Path, changes: list[Change]) -> None:
+    for c in changes:
+        f = root / c.path
+        if c.action == "删除":
+            f.unlink(missing_ok=True)
+        elif c.content is not None:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(c.content)
+
+
+def _ensure_clean(root: Path) -> None:
+    out = _git(root, "status", "--porcelain", "--", ".", ":!.vibe/cache")
+    if out.strip():
+        raise FrameworkError("工作区有未提交的改动，请先提交或暂存后再升级：\n" + out.rstrip())
+
+
+def _run_checks(root: Path) -> list[tuple[str, bool, str]]:
+    """升级后自测：codex_sync（若存在）、单元测试、lint；返回（命令, 是否通过, 输出末尾）。"""
+    cmds = []
+    if (root / "scripts/codex_sync.py").is_file():
+        cmds.append(["python3", "scripts/codex_sync.py"])
+    cmds.append(["python3", "-m", "unittest", "discover", "tests"])
+    cmds.append(["python3", "scripts/vibe.py", "lint"])
+    results = []
+    for cmd in cmds:
+        r = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+        tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-10:])
+        results.append((" ".join(cmd), r.returncode == 0, tail))
+    return results
+
+
+def _report_files(changes: list[Change]) -> list[str]:
+    lines = ["## 文件变更"]
+    if not changes:
+        lines.append("无文件变更")
+    for action in ACTIONS:
+        group = [c for c in changes if c.action == action]
+        if group:
+            lines.append(f"### {ACTION_TITLES[action]}：{len(group)} 个")
+            lines += [f"  - {c.path}" + (f"（{c.note}）" if c.note else "") for c in group]
+    return lines
+
+
+def _report_changelog(log: list[tuple[str, str, list[str]]]) -> list[str]:
+    migration = [(v, items) for v, sec, items in log if sec == MIGRATION and items]
+    other = [(v, sec, items) for v, sec, items in log if sec != MIGRATION and items]
+    lines = [f"## {MIGRATION}"] + ([] if migration else ["无"])
+    for v, items in migration:
+        lines += [f"### {v}"] + [f"  - {it}" for it in items]
+    lines += ["", "## 其他变更说明"] + ([] if other else ["无"])
+    for v, sec, items in other:
+        lines += [f"### {v} · {sec}"] + [f"  - {it}" for it in items]
+    return lines
+
+
+def _report_checks(checks: list[tuple[str, bool, str]]) -> list[str]:
+    lines = ["## 自测与 lint"]
+    for cmd, ok, tail in checks:
+        lines.append(f"  - {'通过' if ok else '【失败】'} {cmd}")
+        if not ok and tail:
+            lines += [f"      {ln}" for ln in tail.splitlines()]
+    if not all(ok for _, ok, _ in checks):
+        lines.append("  【失败】有检查未通过：升级结果未回滚，请修复后再提交。")
+    return lines
+
+
+def _report_next(target: str, changes: list[Change], has_migration: bool, dry_run: bool) -> list[str]:
+    steps = [f"建议在分支上提交本次升级：git switch -c chore/vibe-upgrade-{target}"]
+    if dry_run:
+        steps.append("确认无误后去掉 --dry-run 正式执行升级")
+    conflicts = [c.path for c in changes if c.action == "冲突"]
+    if conflicts:
+        steps.append(f"解决冲突文件中的 <<<<<<< / >>>>>>> 标记：{'、'.join(conflicts)}")
+    if has_migration:
+        steps.append(f"按「{MIGRATION}」逐项完成迁移")
+    steps.append("评审 git diff（重点看「合并」「冲突」文件）后提交，并发起 PR 由人评审合入")
+    return ["## 下一步"] + [f"{i}. {s}" for i, s in enumerate(steps, 1)]
+
+
+def _report(base: str, target: str, changes: list[Change], log: list[tuple[str, str, list[str]]],
+            dry_run: bool, checks: list[tuple[str, bool, str]] | None) -> str:
+    lines = [f"# 框架升级报告：{base} → {target}"]
+    if dry_run:
+        lines.append("（预演模式：未写入任何文件，也未更新锁定文件）")
+    lines += [""] + _report_files(changes) + [""] + _report_changelog(log)
+    if checks is not None:
+        lines += [""] + _report_checks(checks)
+    has_migration = any(sec == MIGRATION and items for _, sec, items in log)
+    lines += [""] + _report_next(target, changes, has_migration, dry_run)
+    return "\n".join(lines) + "\n"
+
+
+def upgrade(root: Path, to: str | None = None, dry_run: bool = False, verify: bool = True) -> str:
+    """把项目框架文件从锁定版本升级到 to（缺省最新）；返回报告文本。所有中止检查都在写文件之前完成。"""
+    root = Path(root)
+    lock = read_lock(root)
+    url, base = lock["source"], lock["version"]
+    _ensure_clean(root)
+    src = Source(root, url)
+    src.fetch()
+    if to is None:
+        vs = src.versions()
+        if not vs:
+            raise FrameworkError("框架源中没有任何版本（v* tag）")
+        to = vs[-1]
+    commit = src.commit(to)
+    if semver(to) <= semver(base):
+        return f"已是最新：当前框架版本 {base}，目标版本 {to} 不高于当前版本，无需升级。\n"
+    changes = plan_upgrade(root, src, base, to)
+    log = src.changelog(base, to)
+    if dry_run:
+        return _report(base, to, changes, log, True, None)
+    _apply(root, changes)
+    checks = _run_checks(root) if verify else None
+    write_lock(root, url, to, commit)
+    return _report(base, to, changes, log, False, checks)

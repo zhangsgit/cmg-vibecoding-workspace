@@ -133,6 +133,17 @@ class SourceBase(unittest.TestCase):
         _run_git(self.src, "commit", "--quiet", "--allow-empty", "-m", f"release {version}")
         _run_git(self.src, "tag", f"v{version}")
 
+    def init_project(self, version="1.1.0"):
+        """可复用夹具：init 到 self.proj，并把项目初始化为已提交的干净 git 仓库。"""
+        vf.init(self.proj, str(self.src), version)
+        (self.proj / ".gitignore").write_text(".vibe/cache/\n", encoding="utf-8")
+        _run_git(self.proj, "init", "--quiet")
+        self.commit_project("init")
+
+    def commit_project(self, msg="改动"):
+        _run_git(self.proj, "add", "-A")
+        _run_git(self.proj, "commit", "--quiet", "--allow-empty", "-m", msg)
+
 
 class SourceTest(SourceBase):
     def test_versions_files_read(self):
@@ -222,14 +233,6 @@ class LockInitStatusTest(SourceBase):
         self.release("1.1.0", {"standards/a.md": "A2\n"})
         self.release("1.2.0", {"standards/a.md": "A3\n"})
 
-    def init_project(self, version="1.1.0"):
-        """可复用夹具：init 到 self.proj，并把项目初始化为已提交的干净 git 仓库。"""
-        vf.init(self.proj, str(self.src), version)
-        (self.proj / ".gitignore").write_text(".vibe/cache/\n", encoding="utf-8")
-        _run_git(self.proj, "init", "--quiet")
-        _run_git(self.proj, "add", "-A")
-        _run_git(self.proj, "commit", "--quiet", "-m", "init")
-
     def test_init_writes_layers(self):
         written = vf.init(self.proj, str(self.src), "1.1.0")
         self.assertEqual((self.proj / "standards/a.md").read_text(encoding="utf-8"), "A2\n")
@@ -312,6 +315,272 @@ class LockInitStatusTest(SourceBase):
         out = vf.status(self.proj)
         self.assertIn("框架版本：1.1.0", out)
         self.assertIn("无法连接框架源", out)
+
+    def test_read_lock_missing_field(self):
+        lock = self.proj / ".vibe/framework.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text("version: 1.1.0\n", encoding="utf-8")
+        with self.assertRaisesRegex(vf.FrameworkError, "锁定文件缺少字段"):
+            vf.read_lock(self.proj)
+
+
+PNG = b"\x89PNG\r\n\x1a\n\x00\xffbase"
+
+
+class UpgradeTest(SourceBase):
+    """项目先 init 到 1.1.0，各用例再由源发布 1.2.0。"""
+
+    def setUp(self):
+        super().setUp()
+        files = dict(SRC_FILES)
+        files["CHANGELOG.md"] = "# 变更日志\n"
+        files["standards/m.md"] = "1\n2\n3\n4\n5\n6\n"
+        files["standards/old.md"] = "旧\n"
+        files["standards/old2.md"] = "旧2\n"
+        files["standards/img.png"] = PNG
+        self.release("1.1.0", files)
+        self.init_project("1.1.0")
+
+    def read(self, rel):
+        return (self.proj / rel).read_text(encoding="utf-8")
+
+    def write(self, rel, text):
+        (self.proj / rel).write_text(text, encoding="utf-8")
+
+    def upgrade(self, **kw):
+        kw.setdefault("verify", False)
+        return vf.upgrade(self.proj, **kw)
+
+    def snapshot(self):
+        out = {}
+        for p in self.proj.rglob("*"):
+            rel = p.relative_to(self.proj).as_posix()
+            if p.is_file() and not rel.startswith((".git/", ".vibe/cache/")):
+                out[rel] = p.read_bytes()
+        return out
+
+    def actions(self, version="1.2.0"):
+        src = vf.Source(self.proj, str(self.src))
+        src.fetch()
+        return {c.path: c.action for c in vf.plan_upgrade(self.proj, src, "1.1.0", version)}
+
+    def test_unchanged_file_replaced(self):
+        self.release("1.2.0", {"standards/a.md": "A3\n"})
+        acts = self.actions()
+        self.assertEqual(acts["standards/a.md"], "替换")
+        self.assertNotIn("standards/m.md", acts)  # 上游 = 基线不记入
+        self.upgrade()
+        self.assertEqual(self.read("standards/a.md"), "A3\n")
+
+    def test_local_change_kept_when_upstream_same(self):
+        self.write("standards/a.md", "本地\n")
+        self.commit_project()
+        self.release("1.2.0", {"standards/m.md": "x\n"})
+        self.assertEqual(self.actions()["standards/a.md"], "保留本地")
+        report = self.upgrade()
+        self.assertEqual(self.read("standards/a.md"), "本地\n")
+        self.assertIn("standards/a.md", report)
+
+    def test_both_changed_merges_cleanly(self):
+        self.write("standards/m.md", "1本地\n2\n3\n4\n5\n6\n")
+        self.commit_project()
+        self.release("1.2.0", {"standards/m.md": "1\n2\n3\n4\n5上游\n6\n"})
+        self.assertEqual(self.actions()["standards/m.md"], "合并")
+        self.upgrade()
+        self.assertEqual(self.read("standards/m.md"), "1本地\n2\n3\n4\n5上游\n6\n")
+
+    def test_both_changed_conflict(self):
+        self.write("standards/a.md", "本地\n")
+        self.commit_project()
+        self.release("1.2.0", {"standards/a.md": "上游\n"})
+        self.assertEqual(self.actions()["standards/a.md"], "冲突")
+        report = self.upgrade()
+        text = self.read("standards/a.md")
+        self.assertIn("<<<<<<<", text)
+        self.assertIn("本地", text)
+        self.assertIn("上游", text)
+        self.assertFalse((self.proj / "standards/a.md.orig").exists())
+        self.assertIn("冲突", report)
+        self.assertIn("standards/a.md", report)
+
+    def test_added_and_deleted(self):
+        self.write("standards/old2.md", "本地改过\n")
+        self.commit_project()
+        self.release("1.2.0", {"standards/new.md": "新\n", "standards/old.md": None, "standards/old2.md": None})
+        acts = self.actions()
+        self.assertEqual((acts["standards/new.md"], acts["standards/old.md"], acts["standards/old2.md"]),
+                         ("新增", "删除", "保留并警告"))
+        report = self.upgrade()
+        self.assertEqual(self.read("standards/new.md"), "新\n")
+        self.assertFalse((self.proj / "standards/old.md").exists())
+        self.assertEqual(self.read("standards/old2.md"), "本地改过\n")
+        self.assertIn("standards/old2.md", report)
+
+    def test_added_file_existing_locally_merges(self):
+        self.write("standards/new.md", "本地已有\n")
+        self.commit_project()
+        self.release("1.2.0", {"standards/new.md": "上游新\n"})
+        self.assertEqual(self.actions()["standards/new.md"], "冲突")
+        self.upgrade()
+        self.assertIn("<<<<<<<", self.read("standards/new.md"))
+
+    def test_managed_block_only_inner_replaced(self):
+        self.write("AGENTS.md", self.read("AGENTS.md").replace("头\n", "本地头\n") + "项目自己的规则\n")
+        self.commit_project()
+        self.release("1.2.0", {"AGENTS.md": "上游头\n<!-- vibe:begin -->\n新框架规则\n<!-- vibe:end -->\n上游尾\n"})
+        self.assertEqual(self.actions()["AGENTS.md"], "替换")
+        self.upgrade()
+        self.assertEqual(self.read("AGENTS.md"),
+                         "本地头\n<!-- vibe:begin -->\n新框架规则\n<!-- vibe:end -->\n## 项目补充规则\n项目自己的规则\n")
+
+    def test_managed_block_inner_merged(self):
+        self.write("AGENTS.md", self.read("AGENTS.md").replace("框架规则\n", "框架规则\n本地加的\n"))
+        self.commit_project()
+        self.release("1.2.0", {"AGENTS.md": "头\n<!-- vibe:begin -->\n上游加的\n框架规则\n<!-- vibe:end -->\n"})
+        self.assertEqual(self.actions()["AGENTS.md"], "合并")
+        self.upgrade()
+        self.assertEqual(self.read("AGENTS.md"),
+                         "头\n<!-- vibe:begin -->\n上游加的\n框架规则\n本地加的\n<!-- vibe:end -->\n## 项目补充规则\n")
+
+    def test_missing_markers_aborts_before_writing(self):
+        self.write("AGENTS.md", "没有标记了\n")
+        self.commit_project()
+        self.release("1.2.0", {"standards/a.md": "A3\n",
+                               "AGENTS.md": "头\n<!-- vibe:begin -->\n新\n<!-- vibe:end -->\n"})
+        before = self.snapshot()
+        with self.assertRaisesRegex(vf.FrameworkError, "AGENTS.md"):
+            self.upgrade()
+        self.assertEqual(self.read("standards/a.md"), "A\n")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_binary_file_conflict_keeps_local(self):
+        (self.proj / "standards/img.png").write_bytes(PNG + b"local")
+        self.commit_project()
+        self.release("1.2.0", {"standards/img.png": PNG + b"up"})
+        self.assertEqual(self.actions()["standards/img.png"], "冲突")
+        self.upgrade()
+        self.assertEqual((self.proj / "standards/img.png").read_bytes(), PNG + b"local")
+
+    def test_seed_and_project_layer_untouched(self):
+        (self.proj / "docs/prd").mkdir(parents=True)
+        self.write("docs/prd/x.md", "需求\n")
+        self.commit_project()
+        before = (self.read("config/project.yaml"), self.read("README.md"))
+        self.release("1.2.0", {"config/project.yaml": "name: 新\n", "templates/project-README.md": "# 新\n",
+                               "docs/prd/x.md": "上游\n"})
+        self.upgrade()
+        self.assertEqual((self.read("config/project.yaml"), self.read("README.md")), before)
+        self.assertEqual(self.read("docs/prd/x.md"), "需求\n")
+
+    def test_dirty_tree_refused(self):
+        self.write("standards/a.md", "未提交\n")
+        self.release("1.2.0", {"standards/a.md": "A3\n"})
+        with self.assertRaisesRegex(vf.FrameworkError, "未提交"):
+            self.upgrade()
+        self.assertEqual(self.read("standards/a.md"), "未提交\n")
+        self.assertEqual(vf.read_lock(self.proj)["version"], "1.1.0")
+
+    def test_cache_not_counted_as_dirty(self):
+        self.write(".gitignore", "")
+        self.commit_project("不忽略缓存")
+        self.release("1.2.0", {"standards/a.md": "A3\n"})
+        self.upgrade()
+        self.assertEqual(self.read("standards/a.md"), "A3\n")
+
+    def test_dry_run_writes_nothing(self):
+        self.write("standards/m.md", "1本地\n2\n3\n4\n5\n6\n")
+        self.commit_project()
+        self.release("1.2.0", {"standards/a.md": "A3\n", "standards/m.md": "1\n2\n3\n4\n5上游\n6\n",
+                               "standards/old.md": None, "standards/new.md": "新\n"})
+        before = self.snapshot()
+        report = self.upgrade(dry_run=True)
+        self.assertTrue(report.strip())
+        self.assertIn("standards/a.md", report)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(vf.read_lock(self.proj)["version"], "1.1.0")
+
+    def test_already_latest(self):
+        report = self.upgrade()
+        self.assertIn("已是最新", report)
+        self.assertEqual(vf.read_lock(self.proj)["version"], "1.1.0")
+
+    def test_unknown_target_raises(self):
+        self.release("1.2.0", {"standards/a.md": "A3\n"})
+        with self.assertRaises(vf.FrameworkError):
+            self.upgrade(to="9.9.9")
+        self.assertEqual(self.read("standards/a.md"), "A\n")
+
+    def test_changelog_migration_section(self):
+        log = ("# 变更日志\n\n## [1.3.0] - 2026-12-10\n### 需人工迁移\n- 迁移 1.3\n### 修复\n- 修复 Z\n\n"
+               "## [1.2.0] - 2026-11-30\n### 新增\n- 新增 C\n### 需人工迁移\n- 迁移 1.2\n\n"
+               "## [1.1.0] - 2026-11-23\n### 需人工迁移\n- 旧迁移\n")
+        self.release("1.2.0", {"standards/a.md": "A3\n"})
+        self.release("1.3.0", {"CHANGELOG.md": log})
+        report = self.upgrade(to="1.3.0")
+        _, _, rest = report.partition("需人工迁移")
+        migration, _, other = rest.partition("其他变更说明")
+        for s in ("1.2.0", "迁移 1.2", "1.3.0", "迁移 1.3"):
+            self.assertIn(s, migration)
+        self.assertNotIn("旧迁移", report)
+        self.assertIn("新增 C", other)
+        self.assertIn("修复 Z", other)
+        self.assertIn("1.1.0 → 1.3.0", report)
+        self.assertIn("chore/vibe-upgrade-1.3.0", report)
+
+    def test_upgrade_unreachable_source_writes_nothing(self):
+        self.release("1.2.0", {"standards/a.md": "A3\n"})
+        lock = self.proj / ".vibe/framework.lock"
+        lock.write_text(lock.read_text(encoding="utf-8").replace(str(self.src), "/不存在的源"), encoding="utf-8")
+        self.commit_project()
+        shutil.rmtree(self.proj / ".vibe/cache")
+        before = lock.read_bytes()
+        with self.assertRaises(vf.FrameworkError):
+            self.upgrade()
+        self.assertEqual(lock.read_bytes(), before)
+        self.assertEqual(self.read("standards/a.md"), "A\n")
+
+    def test_lock_updated(self):
+        self.release("1.2.0", {"standards/a.md": "A3\n"})
+        self.upgrade()
+        lock = vf.read_lock(self.proj)
+        self.assertEqual(lock["version"], "1.2.0")
+        self.assertEqual(lock["commit"], _run_git(self.src, "rev-parse", "v1.2.0^{commit}"))
+
+
+class UpgradeWithoutManifestTest(SourceBase):
+    """test_upgrade_from_version_without_manifest：源 1.0.0 无清单、AGENTS.md 无标记；1.1.0 引入清单与标记。"""
+
+    AGENTS_V1 = "规则一\n规则二\n规则三\n"
+    AGENTS_V2 = "<!-- vibe:begin -->\n规则一\n规则二\n规则三\n<!-- vibe:end -->\n## 项目补充规则\n"
+
+    def setUp(self):
+        super().setUp()
+        self.release("1.0.0", {"standards/a.md": "A\n", "AGENTS.md": self.AGENTS_V1})
+        self.release("1.1.0", {"framework.yaml": MANIFEST, "AGENTS.md": self.AGENTS_V2})
+        for rel in ("standards/a.md", "AGENTS.md"):
+            f = self.proj / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(_show(self.src, "v1.0.0", rel))
+
+    def adopt_and_commit(self):
+        vf.adopt(self.proj, str(self.src), "1.0.0")
+        (self.proj / ".gitignore").write_text(".vibe/cache/\n", encoding="utf-8")
+        _run_git(self.proj, "init", "--quiet")
+        self.commit_project("adopt")
+
+    def test_upgrade_from_version_without_manifest(self):
+        self.adopt_and_commit()
+        vf.upgrade(self.proj, verify=False)
+        self.assertEqual((self.proj / "AGENTS.md").read_text(encoding="utf-8"), self.AGENTS_V2)
+        self.assertEqual(vf.read_lock(self.proj)["version"], "1.1.0")
+
+    def test_upgrade_from_version_without_manifest_changed_merges_whole_file(self):
+        (self.proj / "AGENTS.md").write_text(self.AGENTS_V1 + "本地规则\n", encoding="utf-8")
+        self.adopt_and_commit()
+        vf.upgrade(self.proj, verify=False)
+        text = (self.proj / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("本地规则", text)
+        self.assertIn("<!-- vibe:begin -->", text)
 
 
 def _show(repo, ref, path):
