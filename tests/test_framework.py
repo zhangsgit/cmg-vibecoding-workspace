@@ -148,6 +148,13 @@ class SourceTest(SourceBase):
         self.assertEqual(len(s.commit("1.1.0")), 40)
         self.assertTrue((self.proj / ".vibe/cache/framework.git").is_dir())
 
+    def test_chinese_path(self):
+        self.release("1.0.0", {"framework.yaml": MANIFEST, "standards/00-流程总纲.md": "总纲\n"})
+        s = vf.Source(self.proj, str(self.src))
+        s.fetch()
+        self.assertIn("standards/00-流程总纲.md", s.files("1.0.0"))
+        self.assertEqual(s.read("1.0.0", "standards/00-流程总纲.md"), "总纲\n".encode("utf-8"))
+
     def test_fetch_twice_picks_up_new_tag(self):
         self.release("1.0.0", {"framework.yaml": MANIFEST})
         s = vf.Source(self.proj, str(self.src))

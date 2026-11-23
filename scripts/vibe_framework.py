@@ -187,7 +187,8 @@ class Source:
 
     def files(self, version: str) -> list[str]:
         self.commit(version)
-        return _git(self.cache, "ls-tree", "-r", "--name-only", f"v{version}").splitlines()
+        out = _git(self.cache, "ls-tree", "-r", "-z", "--name-only", f"v{version}")  # -z 避免中文路径被转义
+        return [p for p in out.split("\0") if p]
 
     def read(self, version: str, path: str) -> bytes | None:
         """读取某版本下的文件字节；不存在返回 None。"""
