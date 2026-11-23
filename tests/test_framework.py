@@ -46,6 +46,17 @@ class ManifestTest(unittest.TestCase):
                                                       "standards/local/x.md")],
                          ["owned", "managed", "seed", "project", "project"])
 
+    def test_classify_project_layer_hardcoded(self):
+        greedy = ["docs/**", "tasks/**", "config/**", "repos.lock", "repos/**", ".vibe/**", "standards/**"]
+        m = vf.Manifest("1", greedy, [], {"docs/project/overview.md": "templates/overview.md"})
+        for p in ("docs/prd/a.md", "tasks/TASK-001.md", "config/project.yaml", "repos.lock", "repos/x/a.py",
+                  ".vibe/framework.lock", "standards/local/x.md"):
+            with self.subTest(path=p):
+                self.assertEqual(vf.classify(m, p), "project")
+        self.assertEqual(vf.classify(m, "repos/README.md"), "owned")
+        self.assertEqual(vf.classify(m, "docs/project/overview.md"), "seed")
+        self.assertEqual(vf.classify(m, "standards/a.md"), "owned")
+
 
 class BlockTest(unittest.TestCase):
     TEXT = "# 头\n<!-- vibe:begin 说明 -->\n框架\n<!-- vibe:end -->\n## 项目补充规则\n本地\n"
@@ -94,6 +105,25 @@ CHANGELOG = """# 变更日志
 """
 
 
+def isolate_git(case: unittest.TestCase) -> None:
+    """测试期间隔离 git 配置：作者信息固定，忽略本机 system / global 配置（如 commit.gpgsign、core.hooksPath）。"""
+    fd, empty = tempfile.mkstemp(prefix="gitconfig-")
+    os.close(fd)
+    env = dict(GIT_ENV, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=empty)
+    saved = {k: os.environ.get(k) for k in env}
+
+    def restore():
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        os.unlink(empty)
+
+    os.environ.update(env)
+    case.addCleanup(restore)
+
+
 def _run_git(cwd, *args):
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -103,8 +133,7 @@ class SourceBase(unittest.TestCase):
     """可复用夹具：self.src 为框架源仓库，self.proj 为项目目录；release() 提交并打 tag。"""
 
     def setUp(self):
-        self._env = {k: os.environ.get(k) for k in GIT_ENV}
-        os.environ.update(GIT_ENV)
+        isolate_git(self)
         self._tmp = tempfile.mkdtemp()
         self.src = Path(self._tmp) / "src"
         self.proj = Path(self._tmp) / "proj"
@@ -114,11 +143,6 @@ class SourceBase(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self._tmp, ignore_errors=True)
-        for k, v in self._env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
 
     def release(self, version, files):
         """files: 路径 -> 内容（str/bytes），None 表示删除。提交并打 v{version} tag。"""
@@ -173,6 +197,47 @@ class SourceTest(SourceBase):
         self.release("1.0.1", {"x": "1"})
         s.fetch()
         self.assertEqual(s.versions(), ["1.0.0", "1.0.1"])
+
+    def test_fetch_uses_current_url(self):
+        self.release("1.0.0", {"framework.yaml": MANIFEST})
+        vf.Source(self.proj, str(self.src)).fetch()
+        other = Path(self._tmp) / "other"
+        other.mkdir()
+        _run_git(other, "init", "--quiet")
+        (other / "framework.yaml").write_text(MANIFEST, encoding="utf-8")
+        _run_git(other, "add", "-A")
+        _run_git(other, "commit", "--quiet", "-m", "b")
+        _run_git(other, "tag", "v2.0.0")
+        s = vf.Source(self.proj, str(other))
+        s.fetch()
+        self.assertIn("2.0.0", s.versions())
+
+    def test_cache_ignores_itself(self):
+        self.release("1.0.0", {"framework.yaml": MANIFEST})
+        _run_git(self.proj, "init", "--quiet")
+        vf.adopt(self.proj, str(self.src), "1.0.0")
+        self.assertFalse((self.proj / ".gitignore").exists())
+        out = _run_git(self.proj, "status", "--porcelain", "--untracked-files=all")
+        self.assertEqual(out, "?? .vibe/framework.lock")
+
+    def test_fixture_ignores_hostile_global_git_config(self):
+        hostile = Path(self._tmp) / "hostile-config"
+        hostile.write_text("[commit]\n\tgpgsign = true\n[tag]\n\tgpgSign = true\n"
+                           "[core]\n\thooksPath = /nonexistent-hooks\n", encoding="utf-8")
+        saved = os.environ.get("GIT_CONFIG_GLOBAL")
+        os.environ["GIT_CONFIG_GLOBAL"] = str(hostile)
+        try:
+            inner = unittest.TestCase()
+            isolate_git(inner)
+            self.assertNotEqual(os.environ["GIT_CONFIG_GLOBAL"], str(hostile))
+            self.release("1.0.0", {"framework.yaml": MANIFEST})  # commit + tag 不受 gpgsign 影响
+            inner.doCleanups()
+            self.assertEqual(os.environ["GIT_CONFIG_GLOBAL"], str(hostile))
+        finally:
+            if saved is None:
+                os.environ.pop("GIT_CONFIG_GLOBAL", None)
+            else:
+                os.environ["GIT_CONFIG_GLOBAL"] = saved
 
     def test_semver_sort(self):
         for v in ("1.9.0", "1.10.0", "1.2.0"):
@@ -504,6 +569,35 @@ class UpgradeTest(SourceBase):
         self.assertIn("已是最新", report)
         self.assertEqual(vf.read_lock(self.proj)["version"], "1.1.0")
 
+    def test_owned_path_reclassified_as_seed_kept(self):
+        self.write("standards/a.md", "本地\n")
+        self.commit_project()
+        manifest = SRC_FILES["framework.yaml"] + "  standards/a.md: templates/a.md\n"
+        self.release("1.2.0", {"framework.yaml": manifest, "templates/a.md": "模板\n", "standards/a.md": None})
+        self.assertNotIn("standards/a.md", self.actions())
+        self.upgrade()
+        self.assertEqual(self.read("standards/a.md"), "本地\n")
+
+    def test_owned_unchanged_reclassified_as_seed_not_deleted(self):
+        manifest = SRC_FILES["framework.yaml"] + "  standards/a.md: templates/a.md\n"
+        self.release("1.2.0", {"framework.yaml": manifest, "templates/a.md": "模板\n", "standards/a.md": None})
+        self.upgrade()
+        self.assertEqual(self.read("standards/a.md"), "A\n")
+
+    def test_downgrade_refused(self):
+        self.release("1.0.9", {"standards/a.md": "旧版\n"})
+        report = self.upgrade(to="1.0.9")
+        self.assertIn("不支持降级（当前 1.1.0，目标 1.0.9）", report)
+        self.assertNotIn("已是最新", report)
+        self.assertEqual(self.read("standards/a.md"), "A\n")
+        self.assertEqual(vf.read_lock(self.proj)["version"], "1.1.0")
+
+    def test_same_version_is_latest(self):
+        self.release("1.2.0", {"standards/a.md": "A3\n"})
+        report = self.upgrade(to="1.1.0")
+        self.assertIn("已是最新", report)
+        self.assertEqual(self.read("standards/a.md"), "A\n")
+
     def test_unknown_target_raises(self):
         self.release("1.2.0", {"standards/a.md": "A3\n"})
         with self.assertRaises(vf.FrameworkError):
@@ -581,6 +675,38 @@ class UpgradeWithoutManifestTest(SourceBase):
         text = (self.proj / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("本地规则", text)
         self.assertIn("<!-- vibe:begin -->", text)
+
+
+class BaseWithoutManifestUsesTargetTest(SourceBase):
+    """基线版本无清单时，以目标版本（而非最新版本）的清单作为基线清单。"""
+
+    M11 = "version: 1.1.0\nowned:\n  - standards/**\n"
+    M12 = ("version: 1.2.0\nowned:\n  - standards/**\n  - adapters/**\nseed:\n"
+           "  standards/b.md: templates/b.md\n")
+
+    def setUp(self):
+        super().setUp()
+        self.release("1.0.0", {"standards/a.md": "A\n", "standards/b.md": "B\n", "adapters/x.md": "X\n"})
+        self.release("1.1.0", {"framework.yaml": self.M11, "standards/b.md": "B2\n", "adapters/x.md": None})
+        self.release("1.2.0", {"framework.yaml": self.M12, "templates/b.md": "模板\n"})
+        for rel in ("standards/a.md", "standards/b.md", "adapters/x.md"):
+            f = self.proj / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(_show(self.src, "v1.0.0", rel))
+        vf.adopt(self.proj, str(self.src), "1.0.0")
+        _run_git(self.proj, "init", "--quiet")
+        self.commit_project("adopt")
+
+    def test_pattern_only_in_newest_untouched(self):
+        vf.upgrade(self.proj, to="1.1.0", verify=False)
+        self.assertEqual((self.proj / "adapters/x.md").read_text(encoding="utf-8"), "X\n")
+
+    def test_base_classified_by_target_manifest(self):
+        src = vf.Source(self.proj, str(self.src))
+        acts = {c.path: c.action for c in vf.plan_upgrade(self.proj, src, "1.0.0", "1.1.0")}
+        self.assertEqual(acts.get("standards/b.md"), "替换")  # 用最新清单会把 b.md 当 seed，基线为空而冲突
+        vf.upgrade(self.proj, to="1.1.0", verify=False)
+        self.assertEqual((self.proj / "standards/b.md").read_text(encoding="utf-8"), "B2\n")
 
 
 @unittest.skipUnless((ROOT / "framework.yaml").is_file(), "仅在框架源仓库中运行（项目中没有 framework.yaml）")

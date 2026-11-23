@@ -128,7 +128,7 @@ git add scripts && git commit -m "chore: 引入 framework 命令"   # 升级要�
 python3 scripts/vibe.py framework adopt --version 1.0.0 --source <框架源地址>
 ```
 
-adopt 会生成 `.vibe/` 目录；旧版 `.gitignore` 没有忽略 `.vibe/cache/`，提交前先把它排除（`echo '.vibe/cache/' >> .git/info/exclude`），只提交 `.vibe/framework.lock`。
+adopt 会生成 `.vibe/` 目录：其中的框架源缓存 `.vibe/cache/` 自带 `.gitignore` 会自我忽略（旧版 `.gitignore` 无需改动），只需提交 `.vibe/framework.lock`。
 
 `adopt` 只写锁定文件，并列出与该版本不同的框架文件（本地改过的文件升级时会三方合并）。
 

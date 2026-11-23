@@ -21,6 +21,7 @@
 
 - `config/repositories.yaml` 的键改为仓库名，并删除 `name` / `local_path` 字段；把 `repos/backend` 等目录改名为 `repos/<仓库名>`。
 - 任务卡（TASK）的 `repo` 字段改为仓库名。
+- 首次升级时 AGENTS.md、CLAUDE.md、.gitignore 会整文件合并并加上 `vibe:begin` / `vibe:end` 标记；本地改过这些文件时可能出现冲突，解决时把项目内容移到 `vibe:end` 之后，并保留两个标记行。
 - 以复制方式落地的项目，先执行 `python3 scripts/vibe.py framework adopt --version 1.0.0 --source <框架源地址>` 登记基线版本，再执行 `framework upgrade --to 1.1.0`。
 - 从 1.0.0 `adopt` 的项目保留的是旧的框架 `README.md`（README 属 seed 文件，升级不会更新）：请以 `templates/project-README.md` 为基础替换为项目自己的首页，框架使用说明已移到 `standards/README.md`。
 

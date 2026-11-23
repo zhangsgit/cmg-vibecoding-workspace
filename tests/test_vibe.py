@@ -379,6 +379,25 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
 
 
+def isolate_git(case):
+    """测试期间隔离 git 配置：作者信息固定，忽略本机 system / global 配置（如 commit.gpgsign、core.hooksPath）。"""
+    fd, empty = tempfile.mkstemp(prefix="gitconfig-")
+    os.close(fd)
+    env = dict(GIT_ENV, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=empty)
+    saved = {k: os.environ.get(k) for k in env}
+
+    def restore():
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        os.unlink(empty)
+
+    os.environ.update(env)
+    case.addCleanup(restore)
+
+
 def git(cwd, *args):
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -387,8 +406,7 @@ def git(cwd, *args):
 class ReposTest(Base):
     def setUp(self):
         super().setUp()
-        self._env = {k: os.environ.get(k) for k in GIT_ENV}
-        os.environ.update(GIT_ENV)
+        isolate_git(self)
         self.remotes = Path(tempfile.mkdtemp())
         self.urls = {k: self.make_remote(k) for k in ("leave-server", "leave-web", "leave-qa")}
         self.write("config/project.yaml", "project: demo\ntopology: nested\n")
@@ -399,11 +417,6 @@ class ReposTest(Base):
                    f"  leave-qa:\n    url: {self.urls['leave-qa']}\n    optional: true\n")
 
     def tearDown(self):
-        for k, v in self._env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
         shutil.rmtree(self.remotes)
         super().tearDown()
 

@@ -88,13 +88,19 @@ def match(pattern: str, path: str) -> bool:
     return re.fullmatch(regex, path) is not None
 
 
+# 项目层路径：无论清单怎么写都归项目（seed 目标除外），升级永不触碰
+PROJECT_PATTERNS = ("docs/**", "tasks/**", "config/**", "repos.lock", "repos/**", ".vibe/**", "standards/local/**")
+PROJECT_EXCEPTIONS = ("repos/README.md",)
+
+
 def classify(m: Manifest, path: str) -> str:
-    """返回 owned / managed / seed / project。优先级：managed > seed > standards/local/** > owned > project。"""
+    """返回 owned / managed / seed / project。
+    优先级：managed > seed > 项目层固定路径（PROJECT_PATTERNS，repos/README.md 除外）> owned > project。"""
     if any(match(p, path) for p in m.managed_blocks):
         return "managed"
     if path in m.seed:
         return "seed"
-    if match("standards/local/**", path):
+    if path not in PROJECT_EXCEPTIONS and any(match(p, path) for p in PROJECT_PATTERNS):
         return "project"
     if any(match(p, path) for p in m.owned):
         return "owned"
@@ -128,6 +134,7 @@ def replace_block(text: str, inner: str) -> str:
 
 
 CACHE_DIR = ".vibe/cache/framework.git"
+CACHE_IGNORE = ".vibe/cache/.gitignore"  # 内容 `*`：缓存目录自我忽略，不依赖项目 .gitignore
 
 
 def semver(v: str) -> tuple[int, int, int]:
@@ -155,19 +162,24 @@ class Source:
         self.cache = self.root / CACHE_DIR
 
     def fetch(self) -> None:
-        """缓存不存在则 clone --bare，存在则 fetch；失败抛 FrameworkError，clone 失败不留半成品。"""
+        """缓存不存在则 clone --bare，存在则先把 origin 指向当前源地址再 fetch；
+        失败抛 FrameworkError，clone 失败不留半成品。缓存目录写入 `.gitignore`（`*`）自我忽略。"""
         try:
             if self.cache.is_dir():
+                _git(self.cache, "remote", "set-url", "origin", self.url)
                 _git(self.cache, "fetch", "--quiet", "--tags", "--force", "origin")
-                return
-            self.cache.parent.mkdir(parents=True, exist_ok=True)
-            r = subprocess.run(["git", "clone", "--bare", "--quiet", self.url, str(self.cache)],
-                               capture_output=True)
-            if r.returncode != 0:
-                shutil.rmtree(self.cache, ignore_errors=True)
-                raise FrameworkError(r.stderr.decode("utf-8", "replace").strip())
+            else:
+                self.cache.parent.mkdir(parents=True, exist_ok=True)
+                r = subprocess.run(["git", "clone", "--bare", "--quiet", self.url, str(self.cache)],
+                                   capture_output=True)
+                if r.returncode != 0:
+                    shutil.rmtree(self.cache, ignore_errors=True)
+                    raise FrameworkError(r.stderr.decode("utf-8", "replace").strip())
         except FrameworkError as e:
             raise FrameworkError(f"无法拉取框架源 {self.url}：{e}") from None
+        ignore = self.root / CACHE_IGNORE
+        if not ignore.is_file():
+            ignore.write_text("*\n", encoding="utf-8")
 
     def versions(self) -> list[str]:
         """所有 `v*` tag 去掉 v，按语义化版本升序；非语义化 tag 忽略。"""
@@ -198,11 +210,16 @@ class Source:
         r = subprocess.run(["git", "-C", str(self.cache), "show", f"v{version}:{path}"], capture_output=True)
         return r.stdout if r.returncode == 0 else None
 
-    def manifest(self, version: str) -> Manifest:
-        """该版本有 framework.yaml 就用；否则回退到最新一个带清单的版本；都没有则抛错。"""
+    def manifest(self, version: str, fallback: str | None = None) -> Manifest:
+        """该版本有 framework.yaml 就用；否则用 fallback 版本的清单（升级时传目标版本）；
+        未给 fallback 则回退到最新一个带清单的版本；都没有则抛错。"""
         raw = self.read(version, "framework.yaml")
         if raw is not None:
             return parse_manifest(raw.decode("utf-8"))
+        if fallback is not None:
+            raw = self.read(fallback, "framework.yaml")
+            if raw is not None:
+                return parse_manifest(raw.decode("utf-8"))
         for v in reversed(self.versions()):
             raw = self.read(v, "framework.yaml")
             if raw is not None:
@@ -483,15 +500,15 @@ def _framework_paths(src: Source, version: str, m: Manifest) -> set[str]:
 def plan_upgrade(root: Path, src: Source, base: str, target: str) -> list[Change]:
     """计算从 base 升级到 target 的逐文件处理方案，不写任何文件；受管标记缺失等会中止的情况在此抛错。"""
     root = Path(root)
-    mb, mt = src.manifest(base), src.manifest(target)
+    mt = src.manifest(target)
+    mb = src.manifest(base, fallback=target)  # 基线无清单时用目标版本的清单（而非最新版本）
     in_base = _framework_paths(src, base, mb)
     in_target = _framework_paths(src, target, mt)
-    target_files = set(src.files(target))
     labels = ("本地", f"v{base}", f"v{target}")
     changes: list[Change] = []
     for path in sorted(in_base | in_target):
-        if path in target_files and path not in in_target:
-            continue  # 新版本把它划给了 seed / 项目层：不再由框架管理
+        if classify(mt, path) in ("seed", "project"):
+            continue  # 新版本把它划给了 seed / 项目层（含源中已删除的情况）：不再由框架管理，不改也不删
         f = root / path
         local = f.read_bytes() if f.is_file() else None
         old = src.read(base, path) if path in in_base else None
@@ -612,8 +629,10 @@ def upgrade(root: Path, to: str | None = None, dry_run: bool = False, verify: bo
             raise FrameworkError("框架源中没有任何版本（v* tag）")
         to = vs[-1]
     commit = src.commit(to)
-    if semver(to) <= semver(base):
-        return f"已是最新：当前框架版本 {base}，目标版本 {to} 不高于当前版本，无需升级。\n"
+    if semver(to) < semver(base):
+        return f"不支持降级（当前 {base}，目标 {to}），未做任何改动。\n"
+    if semver(to) == semver(base):
+        return f"已是最新：当前框架版本 {base}，无需升级。\n"
     changes = plan_upgrade(root, src, base, to)
     log = src.changelog(base, to)
     if dry_run:
