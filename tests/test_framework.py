@@ -583,6 +583,42 @@ class UpgradeWithoutManifestTest(SourceBase):
         self.assertIn("<!-- vibe:begin -->", text)
 
 
+@unittest.skipUnless((ROOT / "framework.yaml").is_file(), "仅在框架源仓库中运行（项目中没有 framework.yaml）")
+class RepoManifestTest(unittest.TestCase):
+    """校验本仓库作为框架源的清单与受管区块。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.manifest = vf.parse_manifest((ROOT / "framework.yaml").read_text(encoding="utf-8"))
+        out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, capture_output=True).stdout
+        cls.files = [p for p in out.decode("utf-8").split("\0") if p]
+
+    def test_patterns_match_tracked_files(self):
+        m = self.manifest
+        for pattern in m.owned + m.managed_blocks:
+            with self.subTest(pattern=pattern):
+                self.assertTrue(any(vf.match(pattern, f) for f in self.files), f"{pattern} 未匹配到任何已跟踪文件")
+        for target, source in m.seed.items():
+            with self.subTest(seed=target):
+                self.assertTrue(source in self.files, f"seed 来源 {source} 不是已跟踪文件")
+
+    def test_source_only_files_not_distributed(self):
+        prefixes = ("examples/", "docs/superpowers/", "media/", "tasks/")
+        picked = [f for f in self.files if f.startswith(prefixes) or ("/" not in f and f.startswith("ZB "))]
+        for prefix in prefixes:
+            self.assertTrue(any(f.startswith(prefix) for f in picked), f"{prefix} 下没有已跟踪文件，测试无意义")
+        self.assertTrue(any(f.startswith("ZB ") for f in picked))
+        for f in picked:
+            with self.subTest(path=f):
+                self.assertEqual(vf.classify(self.manifest, f), "project")
+
+    def test_managed_files_have_block(self):
+        for path in ("AGENTS.md", "CLAUDE.md", ".gitignore"):
+            with self.subTest(path=path):
+                self.assertIn(path, self.manifest.managed_blocks)
+                self.assertIsNotNone(vf.split_block((ROOT / path).read_text(encoding="utf-8")))
+
+
 def _show(repo, ref, path):
     return subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{path}"], check=True, capture_output=True).stdout
 

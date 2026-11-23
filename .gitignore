@@ -1,3 +1,4 @@
+# vibe:begin 框架内容，升级时自动替换，请勿在区块内修改
 __pycache__/
 *.pyc
 .DS_Store
@@ -6,3 +7,9 @@ __pycache__/
 # 业务仓库（nested 拓扑）：各自独立提交到自己的远端，hub 不跟踪
 /repos/*
 !/repos/README.md
+
+# 框架源缓存（vibe.py framework 使用）
+/.vibe/cache/
+# vibe:end
+
+# 项目补充（区块外，升级不受影响）

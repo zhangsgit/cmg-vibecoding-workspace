@@ -1,0 +1,31 @@
+# framework.yaml：框架清单（框架源仓库维护，随版本发布）
+# 声明哪些文件由框架分发、升级时如何处理；未列出的路径均属项目层，升级永不触碰。
+# 不分发（只存在于框架源仓库）：examples/、media/、docs/superpowers/、根目录草稿文件
+version: 1.1.0
+owned:            # 框架拥有：升级时覆盖 / 合并
+  - standards/**
+  - templates/**
+  - scripts/**
+  - tests/**
+  - adapters/**
+  - .claude/agents/**
+  - .claude/skills/**
+  - .claude/hooks/**
+  - .claude/settings.json
+  - .codex/**
+  - .agents/**
+  - .github/workflows/docs-lint.yml
+  - .github/PULL_REQUEST_TEMPLATE.md
+  - repos/README.md
+  - .ignore
+managed_blocks:   # 混合文件：只替换受管区块，区块外由项目维护
+  - AGENTS.md
+  - CLAUDE.md
+  - .gitignore
+seed:             # 仅初始化时生成一次，之后归项目所有、升级不碰（目标: 来源）
+  - config/project.yaml
+  - config/repositories.yaml
+  - docs/project/overview.md
+  - .github/CODEOWNERS
+  - standards/local/README.md
+  README.md: templates/project-README.md
