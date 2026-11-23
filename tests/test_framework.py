@@ -203,5 +203,120 @@ class SourceTest(SourceBase):
         self.assertFalse((self.proj / ".vibe/cache/framework.git").exists())
 
 
+SRC_FILES = {
+    "framework.yaml": MANIFEST + "seed:\n  - config/project.yaml\n  README.md: templates/project-README.md\n",
+    "standards/a.md": "A\n",
+    "standards/00-流程总纲.md": "总纲\n",
+    "AGENTS.md": "头\n<!-- vibe:begin -->\n框架规则\n<!-- vibe:end -->\n## 项目补充规则\n",
+    "config/project.yaml": "name: demo\n",
+    "templates/project-README.md": "# 项目介绍\n",
+    "examples/demo.md": "示例\n",
+    "CHANGELOG.md": CHANGELOG,
+}
+
+
+class LockInitStatusTest(SourceBase):
+    def setUp(self):
+        super().setUp()
+        self.release("1.0.0", SRC_FILES)
+        self.release("1.1.0", {"standards/a.md": "A2\n"})
+        self.release("1.2.0", {"standards/a.md": "A3\n"})
+
+    def init_project(self, version="1.1.0"):
+        """可复用夹具：init 到 self.proj，并把项目初始化为已提交的干净 git 仓库。"""
+        vf.init(self.proj, str(self.src), version)
+        (self.proj / ".gitignore").write_text(".vibe/cache/\n", encoding="utf-8")
+        _run_git(self.proj, "init", "--quiet")
+        _run_git(self.proj, "add", "-A")
+        _run_git(self.proj, "commit", "--quiet", "-m", "init")
+
+    def test_init_writes_layers(self):
+        written = vf.init(self.proj, str(self.src), "1.1.0")
+        self.assertEqual((self.proj / "standards/a.md").read_text(encoding="utf-8"), "A2\n")
+        self.assertTrue((self.proj / "standards/00-流程总纲.md").exists())
+        self.assertIn("框架规则", (self.proj / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertTrue((self.proj / "config/project.yaml").exists())
+        self.assertEqual((self.proj / "README.md").read_text(encoding="utf-8"), "# 项目介绍\n")
+        self.assertFalse((self.proj / "examples").exists())
+        self.assertFalse((self.proj / "framework.yaml").exists())
+        self.assertIn("standards/a.md", written)
+        lock = vf.read_lock(self.proj)
+        self.assertEqual(lock["version"], "1.1.0")
+        self.assertEqual(lock["commit"], _run_git(self.src, "rev-parse", "v1.1.0^{commit}"))
+        self.assertEqual(lock["source"], str(self.src))
+
+    def test_init_default_latest(self):
+        vf.init(self.proj, str(self.src), None)
+        self.assertEqual(vf.read_lock(self.proj)["version"], "1.2.0")
+
+    def test_init_refuses_when_locked(self):
+        vf.init(self.proj, str(self.src), "1.1.0")
+        with self.assertRaises(vf.FrameworkError):
+            vf.init(self.proj, str(self.src), "1.1.0")
+
+    def test_init_keeps_existing_seed(self):
+        (self.proj / "config").mkdir()
+        (self.proj / "config/project.yaml").write_text("name: mine\n", encoding="utf-8")
+        vf.init(self.proj, str(self.src), "1.1.0")
+        self.assertEqual((self.proj / "config/project.yaml").read_text(encoding="utf-8"), "name: mine\n")
+
+    def test_read_lock_missing(self):
+        with self.assertRaises(vf.FrameworkError):
+            vf.read_lock(self.proj)
+
+    def test_adopt_lists_local_changes(self):
+        # 手工复制 1.1.0 的文件
+        for rel in ("standards/a.md", "standards/00-流程总纲.md", "AGENTS.md"):
+            f = self.proj / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(_show(self.src, "v1.1.0", rel))
+        (self.proj / "standards/a.md").write_text("本地改过\n", encoding="utf-8")
+        agents = self.proj / "AGENTS.md"
+        agents.write_text(agents.read_text(encoding="utf-8").replace("框架规则", "被改的规则"), encoding="utf-8")
+        changed = vf.adopt(self.proj, str(self.src), "1.1.0")
+        self.assertEqual(vf.read_lock(self.proj)["version"], "1.1.0")
+        self.assertIn("standards/a.md", changed)
+        self.assertIn("AGENTS.md", changed)
+        self.assertNotIn("standards/00-流程总纲.md", changed)
+
+    def test_adopt_ignores_outside_block_edit(self):
+        for rel in ("standards/a.md", "standards/00-流程总纲.md", "AGENTS.md"):
+            f = self.proj / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(_show(self.src, "v1.1.0", rel))
+        agents = self.proj / "AGENTS.md"
+        agents.write_text(agents.read_text(encoding="utf-8") + "项目自己的\n", encoding="utf-8")
+        self.assertEqual(vf.adopt(self.proj, str(self.src), "1.1.0"), [])
+
+    def test_local_changes_missing_owned(self):
+        self.init_project("1.1.0")
+        (self.proj / "standards/a.md").unlink()
+        owned, managed = vf.local_changes(self.proj, vf.Source(self.proj, str(self.src)), "1.1.0")
+        self.assertEqual(owned, ["standards/a.md"])
+        self.assertEqual(managed, [])
+
+    def test_status_output(self):
+        self.init_project("1.1.0")
+        (self.proj / "standards/a.md").write_text("改\n", encoding="utf-8")
+        out = vf.status(self.proj)
+        self.assertIn("框架版本：1.1.0", out)
+        self.assertIn("可升级到：1.2.0", out)
+        self.assertIn("  - standards/a.md", out)
+        self.assertIn("受管区块被改过：无", out)
+
+    def test_status_offline(self):
+        self.init_project("1.1.0")
+        lock = self.proj / ".vibe/framework.lock"
+        lock.write_text(lock.read_text(encoding="utf-8").replace(str(self.src), "/不存在的源"), encoding="utf-8")
+        shutil.rmtree(self.proj / ".vibe/cache")
+        out = vf.status(self.proj)
+        self.assertIn("框架版本：1.1.0", out)
+        self.assertIn("无法连接框架源", out)
+
+
+def _show(repo, ref, path):
+    return subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{path}"], check=True, capture_output=True).stdout
+
+
 if __name__ == "__main__":
     unittest.main()

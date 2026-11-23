@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 
@@ -229,3 +230,143 @@ class Source:
             if line.startswith("- ") and ver and section and lo < semver(ver) <= hi:
                 result[-1][2].append(line[2:].strip())
         return result
+
+
+LOCK = ".vibe/framework.lock"
+
+
+def read_lock(root: Path) -> dict[str, str]:
+    """读取锁定文件（简单 `key: value` 行）；不存在抛 FrameworkError。"""
+    f = Path(root) / LOCK
+    if not f.is_file():
+        raise FrameworkError("未登记框架版本，请先执行 framework adopt 或 init")
+    data: dict[str, str] = {}
+    for line in f.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        key, sep, val = line.partition(":")
+        if sep:
+            data[key.strip()] = val.strip()
+    return data
+
+
+def write_lock(root: Path, source: str, version: str, commit: str) -> Path:
+    """写锁定文件，installed 为当天日期。"""
+    f = Path(root) / LOCK
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("# 由 vibe.py framework 命令维护，请勿手改\n"
+                 f"source: {source}\nversion: {version}\ncommit: {commit}\n"
+                 f"installed: {date.today().isoformat()}\n", encoding="utf-8")
+    return f
+
+
+def local_changes(root: Path, src: Source, version: str) -> tuple[list[str], list[str]]:
+    """以框架源该版本为基线，返回（本地改过的 owned 文件, 区块内容被改过的 managed 文件）。"""
+    root = Path(root)
+    m = src.manifest(version)
+    owned: list[str] = []
+    managed: list[str] = []
+    for path in src.files(version):
+        kind = classify(m, path)
+        if kind not in ("owned", "managed"):
+            continue
+        base = src.read(version, path) or b""
+        f = root / path
+        local = f.read_bytes() if f.is_file() else None
+        if kind == "owned":
+            if local != base:
+                owned.append(path)
+            continue
+        bparts = split_block(base.decode("utf-8", "replace"))
+        if bparts is None:  # 基线无标记：按整文件比较
+            if local != base:
+                managed.append(path)
+            continue
+        lparts = split_block(local.decode("utf-8", "replace")) if local is not None else None
+        if lparts is None or lparts[1] != bparts[1]:
+            managed.append(path)
+    return owned, managed
+
+
+def init(root: Path, url: str, version: str | None) -> list[str]:
+    """按清单把框架文件写入目录（owned、managed 整文件、seed 已存在则跳过），并写锁定文件。"""
+    root = Path(root)
+    if (root / LOCK).exists():
+        raise FrameworkError("该目录已登记框架版本（.vibe/framework.lock 已存在），无需 init")
+    src = Source(root, url)
+    src.fetch()
+    if version is None:
+        vs = src.versions()
+        if not vs:
+            raise FrameworkError("框架源中没有任何版本（v* tag）")
+        version = vs[-1]
+    commit = src.commit(version)
+    m = src.manifest(version)
+    written: list[str] = []
+
+    def put(target: str, content: bytes) -> None:
+        f = root / target
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(content)
+        written.append(target)
+
+    for path in src.files(version):
+        if classify(m, path) in ("owned", "managed"):
+            put(path, src.read(version, path) or b"")
+    for target, source in m.seed.items():
+        if (root / target).exists():
+            continue
+        content = src.read(version, source)
+        if content is None:
+            raise FrameworkError(f"seed 来源文件在框架源 {version} 中不存在：{source}")
+        put(target, content)
+    write_lock(root, url, version, commit)
+    return written
+
+
+def adopt(root: Path, url: str, version: str) -> list[str]:
+    """给已手工复制框架的项目补登记：只写锁定文件，返回与该版本不同的框架文件。"""
+    root = Path(root)
+    src = Source(root, url)
+    src.fetch()
+    commit = src.commit(version)
+    owned, managed = local_changes(root, src, version)
+    write_lock(root, url, version, commit)
+    return owned + managed
+
+
+def _short_source(url: str) -> str:
+    """源地址缩写为 组织/仓库。"""
+    tail = re.split(r"[/:]", url.rstrip("/"))[-2:]
+    return "/".join(t[:-4] if t.endswith(".git") else t for t in tail if t)
+
+
+def status(root: Path) -> str:
+    """输出当前框架版本、可升级版本、本地改动；断网不失败。"""
+    root = Path(root)
+    lock = read_lock(root)
+    url, version = lock["source"], lock["version"]
+    src = Source(root, url)
+    lines = [f"框架版本：{version}（源：{_short_source(url)}）"]
+    fetch_err = None
+    try:
+        src.fetch()
+    except FrameworkError as e:
+        fetch_err = str(e)
+    if fetch_err:
+        lines.append(f"无法连接框架源：{fetch_err}")
+    else:
+        newer = [v for v in src.versions() if semver(v) > semver(version)]
+        lines.append(f"可升级到：{'、'.join(newer)}" if newer else "可升级到：无（已是最新）")
+    try:
+        if not src.cache.is_dir():
+            raise FrameworkError("没有框架源缓存")
+        owned, managed = local_changes(root, src, version)
+    except FrameworkError as e:
+        lines.append(f"无法计算本地改动：{e}")
+        return "\n".join(lines)
+    lines.append("本地改过的框架文件（升级时需要合并）：" + ("" if owned else "无"))
+    lines += [f"  - {p}" for p in owned]
+    lines.append("受管区块被改过：" + ("" if managed else "无"))
+    lines += [f"  - {p}" for p in managed]
+    return "\n".join(lines)
