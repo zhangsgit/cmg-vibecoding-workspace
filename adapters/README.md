@@ -12,6 +12,7 @@
 
 - 只修改 `.claude/` 下的 Agent 与 Skill，然后运行 `python3 scripts/codex_sync.py`；
 - 生成文件头部带「请勿手改」标记；CI 运行 `codex_sync.py --check`，不同步则失败。
+- 执行层随框架一起版本化：项目中通过 `python3 scripts/vibe.py framework status / upgrade` 查看与升级（见 `standards/README.md`「升级框架」）。
 
 ## 2. 映射表
 

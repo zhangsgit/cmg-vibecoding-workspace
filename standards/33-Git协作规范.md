@@ -75,3 +75,14 @@ type：`feat | fix | refactor | perf | test | docs | build | ci | chore | revert
 - 开工前 `git fetch` 并基于最新 main 建分支；
 - 提交前 `git status` / `git diff` 自查，只包含任务范围内文件；
 - 不执行破坏性命令（`reset --hard`、`clean -fd`、删除分支）除非人类明确要求。
+
+## 7. 框架升级
+
+控制面仓库中的框架文件（规范、模板、脚本、Agent / Skill 等）由框架源仓库提供，版本登记在 `.vibe/framework.lock`。
+
+- 升级前工作区必须干净，在单独分支进行：`chore/vibe-upgrade-<版本>`；
+- 先 `python3 scripts/vibe.py framework upgrade --dry-run` 预览，再执行 `framework upgrade [--to <版本>]`；
+- 升级结果以 PR 提交，标题如 `chore: 升级 VibeCoding 框架到 1.2.0`，PR 描述附升级报告；报告中「冲突」文件解决冲突标记后再提交，「需人工迁移」条目逐条处理；
+- 「本地改过且被合并」的文件须人工评审语义是否自洽；
+- 项目特有约定写在 `standards/local/` 或 `AGENTS.md` / `CLAUDE.md` 受管区块之外，不直接改框架文件；
+- 不手改 `.vibe/framework.lock`，它由 `vibe.py framework` 命令维护。

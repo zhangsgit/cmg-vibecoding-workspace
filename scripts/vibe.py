@@ -14,6 +14,10 @@
     python3 scripts/vibe.py repos status                       # 各业务仓库分支与改动
     python3 scripts/vibe.py repos lock [--release REL-001]     # 发布时锁定各仓库提交到 repos.lock
     python3 scripts/vibe.py repos checkout [--lock 文件]       # 按锁定文件还原各仓库版本
+    python3 scripts/vibe.py framework status                   # 框架当前版本、可升级版本、本地改动
+    python3 scripts/vibe.py framework upgrade [--to X] [--dry-run]  # 升级框架文件（三方合并，先建议 --dry-run）
+    python3 scripts/vibe.py framework adopt --version X [--source URL]  # 给手工复制框架的项目补登记版本
+    python3 scripts/vibe.py framework init --source URL [--version X]   # 在空目录按清单初始化框架
 
 全局参数 --root 指定项目根目录（含 config/project.yaml），默认自当前目录向上查找。
 """
@@ -27,6 +31,9 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import vibe_framework  # noqa: E402
 
 # ---------------------------------------------------------------- 常量
 
@@ -914,9 +921,17 @@ def main(argv=None) -> int:
     p.add_argument("--all", action="store_true", help="sync 时包含 optional 仓库")
     p.add_argument("--release", default="", help="lock 时记录对应的 REL-ID")
     p.add_argument("--lock", default="", help="checkout 使用的锁定文件，默认 repos.lock")
+    p = sub.add_parser("framework", help="框架版本：status / upgrade / adopt / init")
+    p.add_argument("action", choices=["status", "upgrade", "adopt", "init"])
+    p.add_argument("--to", default=None, help="upgrade 目标版本，默认最新")
+    p.add_argument("--dry-run", action="store_true", help="upgrade 只输出报告，不改文件")
+    p.add_argument("--version", default=None, help="adopt / init 的框架版本")
+    p.add_argument("--source", default=None, help="框架源仓库地址（init 必填；adopt 无锁定文件时必填）")
     args = ap.parse_args(argv)
 
     try:
+        if args.cmd == "framework":
+            return _framework_cmd(args)
         root = find_root(Path(args.root) if args.root else Path.cwd())
         if args.root and root != Path(args.root).resolve():
             raise VibeError(f"--root 指定的目录缺少 config/project.yaml：{args.root}")
@@ -969,7 +984,46 @@ def main(argv=None) -> int:
                 lines, ok = repos_checkout(root, Path(args.lock).resolve() if args.lock else None)
                 print("\n".join(lines))
                 return 0 if ok else 1
-    except VibeError as e:
+    except (VibeError, vibe_framework.FrameworkError) as e:
+        print(f"错误：{e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _framework_cmd(args) -> int:
+    """framework 子命令：不要求 config/project.yaml（init / adopt 时项目可能尚未成形）。"""
+    FE = vibe_framework.FrameworkError
+    if args.root:
+        root = Path(args.root).resolve()
+    else:
+        try:
+            root = find_root(Path.cwd())
+        except VibeError:
+            root = Path.cwd().resolve()
+    try:
+        if args.action == "status":
+            print(vibe_framework.status(root))
+        elif args.action == "upgrade":
+            print(vibe_framework.upgrade(root, to=args.to, dry_run=args.dry_run, verify=True))
+        elif args.action == "init":
+            if not args.source:
+                raise FE("init 需要 --source 指定框架源仓库地址")
+            files = vibe_framework.init(root, args.source, args.version)
+            print(f"已初始化框架，写入 {len(files)} 个文件")
+        else:
+            url = args.source
+            if not url:
+                try:
+                    url = vibe_framework.read_lock(root)["source"]
+                except FE:
+                    raise FE("无锁定文件时 adopt 需要 --source 指定框架源仓库地址") from None
+            if not args.version:
+                raise FE("adopt 需要 --version 指定当前项目对应的框架版本")
+            diff = vibe_framework.adopt(root, url, args.version)
+            print(f"已登记框架版本 {args.version}；与该版本不同的框架文件 {len(diff)} 个")
+            for f in diff:
+                print(f"  - {f}")
+    except FE as e:
         print(f"错误：{e}", file=sys.stderr)
         return 1
     return 0

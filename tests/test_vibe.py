@@ -379,6 +379,25 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
 
 
+def isolate_git(case):
+    """测试期间隔离 git 配置：作者信息固定，忽略本机 system / global 配置（如 commit.gpgsign、core.hooksPath）。"""
+    fd, empty = tempfile.mkstemp(prefix="gitconfig-")
+    os.close(fd)
+    env = dict(GIT_ENV, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=empty)
+    saved = {k: os.environ.get(k) for k in env}
+
+    def restore():
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        os.unlink(empty)
+
+    os.environ.update(env)
+    case.addCleanup(restore)
+
+
 def git(cwd, *args):
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -387,8 +406,7 @@ def git(cwd, *args):
 class ReposTest(Base):
     def setUp(self):
         super().setUp()
-        self._env = {k: os.environ.get(k) for k in GIT_ENV}
-        os.environ.update(GIT_ENV)
+        isolate_git(self)
         self.remotes = Path(tempfile.mkdtemp())
         self.urls = {k: self.make_remote(k) for k in ("leave-server", "leave-web", "leave-qa")}
         self.write("config/project.yaml", "project: demo\ntopology: nested\n")
@@ -399,11 +417,6 @@ class ReposTest(Base):
                    f"  leave-qa:\n    url: {self.urls['leave-qa']}\n    optional: true\n")
 
     def tearDown(self):
-        for k, v in self._env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
         shutil.rmtree(self.remotes)
         super().tearDown()
 
@@ -515,6 +528,60 @@ class CliTest(Base):
 
     def test_cli_lint_ok(self):
         self.assertEqual(vibe.main(["--root", str(self.tmp), "lint"]), 0)
+
+
+sys.path.insert(0, str(ROOT / "tests"))
+import test_framework as _tf  # noqa: E402
+
+
+class FrameworkCliTest(_tf.SourceBase):
+    def setUp(self):
+        super().setUp()
+        self.release("1.0.0", {"framework.yaml": "version: 1.0.0\nowned:\n  - tools/**\n", "tools/a.txt": "a\n"})
+        self.release("1.1.0", {"framework.yaml": "version: 1.1.0\nowned:\n  - tools/**\n", "tools/a.txt": "a2\n"})
+
+    def run_cli(self, *argv):
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = vibe.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_status_without_lock_fails_with_hint(self):
+        code, _, err = self.run_cli("--root", str(self.proj), "framework", "status")
+        self.assertEqual(code, 1)
+        self.assertIn("framework adopt", err)
+
+    def test_init_works_without_project_yaml(self):
+        code, out, _ = self.run_cli("--root", str(self.proj), "framework", "init",
+                                    "--source", str(self.src), "--version", "1.0.0")
+        self.assertEqual(code, 0)
+        self.assertTrue((self.proj / "tools" / "a.txt").is_file())
+        code, out, _ = self.run_cli("--root", str(self.proj), "framework", "status")
+        self.assertEqual(code, 0)
+        self.assertIn("1.0.0", out)
+
+    def test_adopt_requires_source_without_lock(self):
+        code, _, err = self.run_cli("--root", str(self.proj), "framework", "adopt", "--version", "1.0.0")
+        self.assertEqual(code, 1)
+        self.assertIn("--source", err)
+
+    def test_upgrade_dry_run_and_apply(self):
+        self.init_project("1.0.0")
+        code, out, _ = self.run_cli("--root", str(self.proj), "framework", "upgrade", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("1.1.0", out)
+        self.assertEqual((self.proj / "tools" / "a.txt").read_text(), "a\n")
+        code, _, _ = self.run_cli("--root", str(self.proj), "framework", "upgrade", "--to", "1.1.0")
+        self.assertEqual(code, 0)
+        self.assertEqual((self.proj / "tools" / "a.txt").read_text(), "a2\n")
+
+    def test_adopt_uses_lock_source_by_default(self):
+        self.init_project("1.0.0")
+        code, _, _ = self.run_cli("--root", str(self.proj), "framework", "adopt", "--version", "1.1.0")
+        self.assertEqual(code, 0)
+        self.assertIn("1.1.0", (self.proj / ".vibe" / "framework.lock").read_text())
 
 
 if __name__ == "__main__":

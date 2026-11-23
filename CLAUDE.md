@@ -2,6 +2,7 @@
 
 @AGENTS.md
 
+<!-- vibe:begin 框架内容，升级时自动替换，请勿在区块内修改 -->
 ---
 
 ## 你在本仓库中的默认角色：orchestrator（编排者）
@@ -70,3 +71,8 @@ python3 scripts/vibe.py repos lock --release REL-001              # 发布时锁
 - 规范按需读：当前阶段只读对应 `standards/` 文件；
 - 读代码仓库前先看该仓库的 `AGENTS.md`；
 - 长任务中途把进展写入任务卡「进展记录」，便于上下文压缩后恢复。
+<!-- vibe:end -->
+
+## 项目补充
+
+（本项目对 Claude Code 执行层的补充约定写在这里，位于受管区块之外，框架升级不会覆盖。暂无。）
