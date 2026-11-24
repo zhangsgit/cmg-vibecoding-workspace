@@ -443,6 +443,8 @@ class DefaultWorkflowTest(Base):
     def test_approved_trd_is_ready_for_ticket_planning_without_qa(self):
         prd = vibe.new_doc(self.tmp, "PRD", "需求")
         trd = vibe.new_doc(self.tmp, "TRD", "方案", refs=["PRD-001"])
+        trd_meta, _ = vibe.parse_front_matter(trd.read_text(encoding="utf-8"))
+        self.assertEqual(trd_meta.get("version"), "1.0")
         for doc in (prd, trd):
             body = doc.read_text(encoding="utf-8")
             self.assertNotIn("track:", body)
