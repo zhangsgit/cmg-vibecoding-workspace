@@ -6,7 +6,8 @@
 .claude/agents/<name>.md             →  .codex/agents/<name>.toml
 
 转换规则：
-- Skill：保留 name / description；argument-hint 变成正文「输入」说明；
+- Skill：保留名称与描述，复制随附的 Markdown 和 Codex 调用配置 agents/openai.yaml；
+  argument-hint 变成正文「输入」说明；
   `$ARGUMENTS` 替换为参数占位；`/skill-name` 调用写法改为 Codex 的 `$skill-name`；
   正文开头加入 Codex 说明（如何派生子 Agent）。
 - Agent：name / description / developer_instructions（正文 + 工具范围约束）；
@@ -47,7 +48,9 @@ def skill_names(root: Path) -> list[str]:
 
 
 def convert_commands(text: str, names: list[str]) -> str:
-    """`/prd-write` → `$prd-write`；不影响 docs/prd 之类的路径。"""
+    """`/write-prd` → `$write-prd`；不影响 docs/prd 之类的路径。"""
+    if not names:
+        return text
     alt = "|".join(sorted(map(re.escape, names), key=len, reverse=True))
     return re.sub(rf"(?<![\w./-])/({alt})(?![\w-])", r"$\1", text)
 
@@ -56,14 +59,16 @@ def convert_skill(src: str, names: list[str], rel_src: str) -> str:
     meta, body = split_front_matter(src)
     name, desc = meta["name"], meta["description"]
     hint = meta.get("argument-hint", "")
+    explicit = meta.get("disable-model-invocation", "").lower() == "true"
     arg = f"调用时附带的参数（格式：{hint}）" if hint else "调用时附带的参数"
     body = body.replace("输入：$ARGUMENTS", f"输入：{arg}")
     body = body.replace("$ARGUMENTS", "<参数>")
     body = re.sub(r"使用 Agent 工具调用\s*", "派生（spawn）", body)
     body = convert_commands(body, names)
+    invocation = "显式调用。" if explicit else "显式调用，或描述任务由 Codex 自动匹配。"
     note = (
         f"<!-- {GENERATED_MARK.format(src=rel_src)} -->\n\n"
-        f"> **Codex 用法**：`${name} <参数>` 显式调用，或描述任务由 Codex 自动匹配。\n"
+        f"> **Codex 用法**：`${name} <参数>` {invocation}\n"
         "> 文中「调用 `xxx` 子 Agent」= 派生（spawn）`.codex/agents/xxx.toml` 定义的自定义 Agent，"
         "分派消息按 `standards/01-Agent协作规范.md` 第 4 节格式；由主会话（orchestrator）派生，子 Agent 不再派生。\n"
     )
@@ -102,13 +107,27 @@ def convert_agent(src: str, names: list[str], rel_src: str) -> str:
     )
 
 
+def skill_resources(directory: Path) -> list[Path]:
+    """识别 Skill 的本地 Markdown 参考资料与 Codex 界面配置。"""
+    resources = [path for path in directory.rglob("*.md") if path != directory / "SKILL.md"]
+    metadata = directory / "agents/openai.yaml"
+    if metadata.is_file():
+        resources.append(metadata)
+    return resources
+
+
 def build(root: Path) -> dict[Path, str]:
     """返回 {目标路径: 内容}。"""
     names = skill_names(root)
     out: dict[Path, str] = {}
     for f in sorted((root / ".claude/skills").glob("*/SKILL.md")):
         rel = f.relative_to(root).as_posix()
-        out[root / ".agents/skills" / f.parent.name / "SKILL.md"] = convert_skill(f.read_text(encoding="utf-8"), names, rel)
+        target = root / ".agents/skills" / f.parent.name
+        out[target / "SKILL.md"] = convert_skill(f.read_text(encoding="utf-8"), names, rel)
+        for resource in sorted(skill_resources(f.parent)):
+            marker = GENERATED_MARK.format(src=resource.relative_to(root).as_posix())
+            header = f"<!-- {marker} -->" if resource.suffix == ".md" else f"# {marker}"
+            out[target / resource.relative_to(f.parent)] = header + "\n" + resource.read_text(encoding="utf-8")
     for f in sorted((root / ".claude/agents").glob("*.md")):
         rel = f.relative_to(root).as_posix()
         out[root / ".codex/agents" / f"{f.stem}.toml"] = convert_agent(f.read_text(encoding="utf-8"), names, rel)
@@ -118,6 +137,11 @@ def build(root: Path) -> dict[Path, str]:
 def stale_files(root: Path, expected: dict[Path, str]) -> list[Path]:
     """生成目录中存在、但来源已删除的文件。"""
     found = list((root / ".agents/skills").glob("*/SKILL.md")) + list((root / ".codex/agents").glob("*.toml"))
+    for skill_dir in (root / ".agents/skills").glob("*/"):
+        for resource in skill_resources(skill_dir):
+            with resource.open(encoding="utf-8") as stream:
+                if GENERATED_MARK.partition("{src}")[0] + ".claude/skills/" in stream.readline():
+                    found.append(resource)
     return sorted(p for p in found if p not in expected)
 
 
@@ -145,8 +169,10 @@ def main(argv: list[str] | None = None) -> int:
         p.write_text(expected[p], encoding="utf-8")
     for p in stale:
         p.unlink()
-        if p.name == "SKILL.md" and not any(p.parent.iterdir()):
-            p.parent.rmdir()
+        for parent in p.parents:
+            if root / ".agents/skills" not in parent.parents or any(parent.iterdir()):
+                break
+            parent.rmdir()
     print(f"已生成 / 更新 {len(diff)} 个文件，删除 {len(stale)} 个多余文件；共 {len(expected)} 个")
     return 0
 

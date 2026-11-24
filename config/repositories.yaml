@@ -14,12 +14,12 @@
 # 字段：
 #   url             必填，仓库地址；末段（去掉 .git）必须与键相同，vibe.py lint 会检查
 #   default_branch  默认分支
-#   owner_agent     负责开发的子 Agent：frontend-dev / backend-dev / qa，/implement 据此分派
+#   owner_agent     负责开发的子 Agent：frontend-dev / backend-dev，/implement 据此分派
 #   stack           技术栈简述
 #   optional        true 表示 repos sync 默认不克隆（需加 --all）
 #   local_path      仅 sibling 拓扑需要，如 ../my-project-web；nested 拓扑下省略
 #
-# 任务卡（TASK）的 repo 字段填写这里的键，即仓库名。
+# TRD 的 repos 字段填写这里的键，即仓库名。
 
 repositories:
   my-project-web:
@@ -33,9 +33,3 @@ repositories:
     default_branch: main
     owner_agent: backend-dev
     stack: "待填写，如 Java 17 + Spring Boot 3 + MySQL 8"
-
-  my-project-e2e:
-    url: git@github.com:your-org/my-project-e2e.git
-    default_branch: main
-    owner_agent: qa
-    optional: true             # 初期可把测试资产放在控制面 docs/testing 下

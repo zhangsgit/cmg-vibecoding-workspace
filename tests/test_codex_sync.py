@@ -99,6 +99,25 @@ class CodexSyncTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             cs.convert_agent(AGENT_RO + "\n'''\n", [], "x")
 
+    def test_explicit_skill_and_companion_files_round_trip(self):
+        source = self.tmp / ".claude/skills/demo-write"
+        target = self.tmp / ".agents/skills/demo-write"
+        (source / "SKILL.md").write_text(
+            SKILL.replace("argument-hint:", "disable-model-invocation: true\nargument-hint:"),
+            encoding="utf-8")
+        (source / "agents").mkdir()
+        (source / "agents/openai.yaml").write_text("policy:\n  allow_implicit_invocation: false\n", encoding="utf-8")
+        (source / "tests.md").write_text("示例\n", encoding="utf-8")
+        self.assertEqual(self.run_sync(), 0)
+        self.assertNotIn("disable-model-invocation", (target / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertNotIn("自动匹配", (target / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("allow_implicit_invocation: false", (target / "agents/openai.yaml").read_text(encoding="utf-8"))
+        self.assertIn("示例", (target / "tests.md").read_text(encoding="utf-8"))
+        (source / "tests.md").unlink()
+        self.assertEqual(self.run_sync("--check"), 1)
+        self.assertEqual(self.run_sync(), 0)
+        self.assertFalse((target / "tests.md").exists())
+
 
 class RepoInSyncTest(unittest.TestCase):
     """本仓库的 Codex 执行层必须与 .claude/ 同步，配置文件必须合法。"""

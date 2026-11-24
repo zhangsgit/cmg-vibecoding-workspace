@@ -1,0 +1,6 @@
+# 由 scripts/codex_sync.py 从 .claude/skills/grill-me/agents/openai.yaml 生成，请勿手改
+interface:
+  display_name: "Grill Me"
+  short_description: "Sharpen a plan through interview"
+policy:
+  allow_implicit_invocation: false

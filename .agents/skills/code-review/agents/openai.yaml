@@ -1,0 +1,4 @@
+# 由 scripts/codex_sync.py 从 .claude/skills/code-review/agents/openai.yaml 生成，请勿手改
+interface:
+  display_name: "Code Review"
+  short_description: "Review a diff on standards and spec"

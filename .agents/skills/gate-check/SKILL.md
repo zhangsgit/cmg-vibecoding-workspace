@@ -1,6 +1,6 @@
 ---
 name: gate-check
-description: 对指定文档或任务执行门禁检查（机器检查 + 规范检查清单），说明未通过项与修复路径，通过时给出人类审批命令。进入下一阶段前使用。
+description: 检查 PRD、TRD 或任务卡的门禁，说明未通过项和处理方式。
 ---
 
 <!-- 由 scripts/codex_sync.py 从 .claude/skills/gate-check/SKILL.md 生成，请勿手改 -->
@@ -10,16 +10,7 @@ description: 对指定文档或任务执行门禁检查（机器检查 + 规范�
 
 # $gate-check：门禁检查
 
-输入：调用时附带的参数（格式：<文档或任务 ID>）
+输入：调用时附带的参数（格式：<PRD-ID、TRD-ID 或 TASK-ID>）
 
-1. 运行 `python3 scripts/vibe.py gate <参数>`。
-2. 读取该文档类型对应规范的「检查清单」，补充机器无法判断的项（如目标是否可量化、异常处理是否合理）。
-3. 输出：
-   ```
-   门禁：G3 技术评审（TRD-001）
-   机器检查：✅ / ❌ 列表
-   清单检查：✅ / ❌ 列表
-   修复路径：每个 ❌ 由哪个 Agent / 人处理
-   审批命令（全部通过时）：python3 scripts/vibe.py approve TRD-001 --by <姓名>
-   ```
-4. 不修改任何文件；**不执行 approve**（hooks 也会阻止）。
+1. 运行 `python3 scripts/vibe.py gate <参数>`。检查能否进入下一步时加 `--ready`。
+2. 按对应规范核对机器无法判断的内容，给出结论、阻塞项和处理人。PRD 或 TRD 可以送审时转述脚本输出的人工审批命令。任务卡报告前置任务和是否可实施。

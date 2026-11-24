@@ -89,7 +89,7 @@ class Base(unittest.TestCase):
     def prd(self, status="Approved", approvers=("张三",), tbd=""):
         return self.write("docs/prd/PRD-001.md", fm(id="PRD-001", title="栏目", type="PRD", status=status,
                                                     owner="product", approvers=list(approvers), refs=[],
-                                                    updated="2026-11-16") + PRD_BODY.format(tbd=tbd))
+                                                    track="full", updated="2026-11-16") + PRD_BODY.format(tbd=tbd))
 
     def trd(self, status="Draft", tds=(("TD-001-01", "FR-001"), ("TD-001-02", "FR-002")), approvers=()):
         return self.write("docs/trd/TRD-001.md", fm(id="TRD-001", title="栏目方案", type="TRD", status=status,
@@ -320,17 +320,22 @@ class NewDocTest(Base):
         self.assertNotIn("{{", text)
         self.assertEqual(vibe.lint(self.tmp), [])
 
-    def test_new_adr_four_digits_and_trd_td_prefix(self):
-        self.assertEqual(vibe.new_doc(self.tmp, "ADR", "选型").name, "ADR-0001.md")
+    def test_new_trd_td_prefix(self):
         trd = vibe.new_doc(self.tmp, "TRD", "方案")
         self.assertIn("TD-001-01", trd.read_text(encoding="utf-8"))
 
-    def test_new_lite_and_all_types_lint_clean(self):
-        for t in ["BRD", "UXD", "API", "TASK", "TEST", "BUG", "REL", "INC", "RETRO"]:
-            vibe.new_doc(self.tmp, t, f"{t} 示例")
+    def test_new_templates_lint_clean(self):
+        vibe.new_doc(self.tmp, "API", "接口")
+        vibe.new_doc(self.tmp, "TASK", "任务")
         vibe.new_doc(self.tmp, "PRD", "轻量", lite=True)
         vibe.new_doc(self.tmp, "TRD", "轻量", lite=True)
         self.assertEqual(vibe.lint(self.tmp), [])
+
+    def test_new_rejects_retired_document_types(self):
+        for kind in ["BRD", "UXD", "ADR", "TEST", "BUG", "REL", "INC", "RETRO"]:
+            with self.subTest(kind=kind), self.assertRaisesRegex(vibe.VibeError, "已停止新建"):
+                vibe.new_doc(self.tmp, kind, "示例")
+        self.assertEqual(vibe.scan(self.tmp), [])
 
     def test_new_unknown_type(self):
         with self.assertRaises(vibe.VibeError):
@@ -372,7 +377,119 @@ class TraceStatusTest(Base):
         self.assertIn("PRD-001", out)
 
     def test_status_empty_project(self):
-        self.assertIn("vibe-start", vibe.status(self.tmp, brief=True))
+        self.assertIn("write-prd", vibe.status(self.tmp, brief=True))
+
+
+class DefaultWorkflowTest(Base):
+    def test_approved_trd_is_ready_for_ticket_planning_without_qa(self):
+        prd = vibe.new_doc(self.tmp, "PRD", "需求")
+        trd = vibe.new_doc(self.tmp, "TRD", "方案", refs=["PRD-001"])
+        for doc in (prd, trd):
+            body = doc.read_text(encoding="utf-8")
+            self.assertNotIn("track:", body)
+            self.assertNotIn("待确认事项", body)
+        self.assertNotIn("无用例", vibe.trace(self.tmp))
+        self.assertTrue(any("FR" in issue for issue in vibe.gate(self.tmp, "PRD-001")))
+        self.assertTrue(any("repos" in issue for issue in vibe.gate(self.tmp, "TRD-001")))
+
+        prd_text = prd.read_text(encoding="utf-8").replace(
+            "## 验收标准", "### FR-001 查询栏目\n\n## 验收标准\n\n#### AC-001（FR-001）返回栏目")
+        trd_text = trd.read_text(encoding="utf-8").replace("repos: []", "repos: [demo-backend]").replace(
+            "## 验证要点", "### TD-001-01 查询接口\n\n关联需求 FR-001\n\n## 验证要点")
+        prd.write_text(prd_text, encoding="utf-8")
+        trd.write_text(trd_text, encoding="utf-8")
+        self.assertFalse(vibe.gate(self.tmp, "PRD-001"))
+        self.assertTrue(any("PRD-001" in issue for issue in vibe.gate(self.tmp, "TRD-001")))
+
+        prd.write_text(prd_text.replace("Draft", "Approved").replace("approvers: []", "approvers: [产品]"),
+                       encoding="utf-8")
+        trd.write_text(trd_text.replace("关联需求 FR-001", ""), encoding="utf-8")
+        self.assertTrue(any("FR-001" in issue for issue in vibe.gate(self.tmp, "TRD-001")))
+        trd.write_text(trd_text, encoding="utf-8")
+        self.assertEqual(vibe.gate(self.tmp, "TRD-001"), [])
+        self.assertTrue(vibe.gate(self.tmp, "TRD-001", ready=True))
+
+        approved = trd_text.replace("Draft", "Approved").replace("approvers: []", "approvers: [技术]")
+        trd.write_text(approved, encoding="utf-8")
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/vibe.py"), "--root", str(self.tmp),
+                                 "gate", "TRD-001", "--ready"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("已批准，可以进入下一阶段", result.stdout)
+        self.assertEqual(vibe.lint(self.tmp), [])
+        self.assertIn("TD-001-01", vibe.trace(self.tmp))
+        self.assertIn("无任务", vibe.trace(self.tmp))
+
+        trd.write_text(approved.replace("demo-backend", "missing"), encoding="utf-8")
+        self.assertTrue(any("missing" in issue for issue in vibe.gate(self.tmp, "TRD-001", ready=True)))
+
+        prd.write_text(prd_text, encoding="utf-8")
+        trd.write_text(approved, encoding="utf-8")
+        self.assertTrue(any("PRD-001" in issue for issue in vibe.gate(self.tmp, "TRD-001", ready=True)))
+
+
+class TicketWorkflowTest(Base):
+    """使用公共门禁和清单验证跨仓库任务、覆盖范围和依赖。"""
+
+    def setUp(self):
+        super().setUp()
+        self.prd()
+        trd = self.trd(status="Approved", approvers=("技术",))
+        self.trd_path = trd
+        text = trd.read_text(encoding="utf-8").replace("refs: [PRD-001]", "refs: [PRD-001]\nrepos: [demo-backend, demo-frontend]")
+        trd.write_text(text, encoding="utf-8")
+
+    def ticket(self, ident, *, blockers=(), status="Todo", covers=("TD-001-01",),
+               repos=("demo-backend", "demo-frontend")):
+        return self.write(f"tasks/{ident}.md", fm(id=ident, title="查询栏目", type="TASK", status=status,
+                          owner="orchestrator", refs=["TRD-001"], covers=list(covers),
+                          repos=list(repos), blocked_by=list(blockers), updated="2026-11-23")
+                          + "## 交付行为\n查询可用的栏目。\n## 验收标准\n- [ ] 可查询栏目\n")
+
+    def test_ticket_list_schedules_ready_tasks_and_checks_coverage(self):
+        self.ticket("TASK-001", blockers=("TASK-003",))
+        self.ticket("TASK-003", covers=("TD-001-02",))
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/vibe.py"), "--root", str(self.tmp),
+                                 "tickets", "TRD-001"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("TASK-003", result.stdout.splitlines()[0])
+        self.assertTrue(any("TASK-003" in issue for issue in vibe.gate(self.tmp, "TASK-001", ready=True)))
+        self.assertEqual(vibe.gate(self.tmp, "TASK-003", ready=True), [])
+        self.ticket("TASK-003", status="Done", covers=("TD-001-02",))
+        self.assertEqual(vibe.gate(self.tmp, "TASK-001", ready=True), [])
+        self.ticket("TASK-003")
+        self.assertTrue(any("TD-001-02" in issue for issue in vibe.gate(self.tmp, "TASK-001", ready=True)))
+
+    def test_invalid_dependencies_design_and_repository_are_reported(self):
+        self.ticket("TASK-001", blockers=("TASK-002", "TASK-009"), repos=("other",), covers=("TD-002-01",))
+        self.ticket("TASK-002", blockers=("TASK-001",))
+        issues = "\n".join(vibe.lint(self.tmp))
+        for expected in ("other", "TD-002-01", "TASK-009", "循环"):
+            self.assertIn(expected, issues)
+
+    def test_draft_trd_and_blocked_tasks_cannot_start(self):
+        self.ticket("TASK-001", status="Blocked", covers=("TD-001-01", "TD-001-02"))
+        self.assertTrue(any("Blocked" in issue for issue in vibe.gate(self.tmp, "TASK-001", ready=True)))
+        text = self.trd_path.read_text(encoding="utf-8")
+        self.trd_path.write_text(text.replace("Approved", "Draft"), encoding="utf-8")
+        self.assertTrue(any("TRD-001" in issue for issue in vibe.gate(self.tmp, "TASK-001", ready=True)))
+
+    def test_ticket_listing_is_read_only_and_independent_tasks_can_continue(self):
+        cmd = [sys.executable, str(ROOT / "scripts/vibe.py"), "--root", str(self.tmp), "tickets", "TRD-001"]
+        empty = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(empty.returncode, 1)
+        self.assertIn("尚无任务卡", empty.stdout)
+        self.assertEqual(list(self.tmp.glob("tasks/*.md")), [])
+
+        template = vibe.new_doc(self.tmp, "TASK", "查询栏目", refs=["TRD-001"])
+        self.assertIn("blocked_by: []", template.read_text(encoding="utf-8"))
+        self.assertTrue(vibe.gate(self.tmp, "TASK-001", ready=True))
+        self.ticket("TASK-001", status="Blocked")
+        self.ticket("TASK-002", blockers=("TASK-001",))
+        self.ticket("TASK-003", covers=("TD-001-02",))
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("TASK-003 Todo 可开工", result.stdout.splitlines()[0])
+        self.assertIn("TASK-002 Todo 等待 TASK-001", result.stdout)
 
 
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",

@@ -4,6 +4,7 @@
     "allow": [
       "Bash(python3 scripts/vibe.py lint*)",
       "Bash(python3 scripts/vibe.py gate *)",
+      "Bash(python3 scripts/vibe.py tickets *)",
       "Bash(python3 scripts/vibe.py trace*)",
       "Bash(python3 scripts/vibe.py status*)",
       "Bash(python3 scripts/vibe.py new *)",

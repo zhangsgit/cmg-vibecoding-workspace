@@ -5,8 +5,8 @@
 
 ## 1. 控制面
 
-- 控制面仓库：`../<project>-hub`（项目宪法、规范、PRD/TRD、任务卡都在那里）
-- 开工前必读：`../<project>-hub/AGENTS.md`、对应任务卡、相关 TRD 与 API 契约
+- 控制面仓库：`../<project>-hub`（项目规则、规范、PRD 和 TRD）
+- 开工前必读：`../<project>-hub/AGENTS.md`、对应 PRD、TRD 与接口约定
 - 通用编码规范：`../<project>-hub/standards/31-编码规范.md`；本文件中的细则优先
 
 ## 2. 仓库概览

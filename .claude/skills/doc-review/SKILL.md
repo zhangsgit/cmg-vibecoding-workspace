@@ -1,6 +1,6 @@
 ---
 name: doc-review
-description: 按对应规范的检查清单评审任一正式文档（BRD/PRD/UXD/TRD/ADR/API/TEST/REL），输出分级问题清单。提交人工审批前、或人类要求 AI 预审时使用。
+description: 按对应规范的检查清单评审PRD 或 TRD，输出分级问题清单。提交人工审批前、或人类要求 AI 预审时使用。
 argument-hint: <文档 ID>
 ---
 
@@ -12,7 +12,7 @@ argument-hint: <文档 ID>
 2. 运行 `python3 scripts/vibe.py lint` 与 `gate <ID>`，纳入机器检查结果。
 3. 逐项人工检查清单，并额外检查：
    - 模糊词（合理、适当、灵活、等、尽量）；
-   - 与上游文档的一致性（PRD vs BRD、TRD vs PRD、TEST vs PRD AC）；
+   - 与上游文档的一致性（TRD 与 PRD）；
    - TRD 中代码事实是否可在仓库中找到（抽查 3–5 处路径）。
 4. 输出：
 

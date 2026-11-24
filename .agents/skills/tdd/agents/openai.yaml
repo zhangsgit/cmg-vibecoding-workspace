@@ -1,0 +1,4 @@
+# 由 scripts/codex_sync.py 从 .claude/skills/tdd/agents/openai.yaml 生成，请勿手改
+interface:
+  display_name: "TDD"
+  short_description: "Test-driven red-green-refactor"

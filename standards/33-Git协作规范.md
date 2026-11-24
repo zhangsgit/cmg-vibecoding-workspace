@@ -10,7 +10,7 @@
 | **sibling** | 业务仓库与本仓库同级，`local_path: ../xxx` | 团队已有统一工作区约定、不便把代码放进 hub |
 | **monorepo** | 代码位于本仓库 `apps/` 下 | 新项目、小团队、希望文档与代码一次提交 |
 
-清单只有一份：`config/repositories.yaml`，**键即仓库名**（与 url 末段一致，`vibe.py lint` 检查），任务卡 `repo` 字段填仓库名；由哪个开发 Agent 负责由 `owner_agent` 决定。不使用 git submodule。
+清单只有一份：`config/repositories.yaml`，**键即仓库名**（与 url 末段一致，`vibe.py lint` 检查），TRD 的 `repos` 字段填写仓库名，开发 Agent 由 `owner_agent` 决定。不使用 git submodule。
 
 ### 1.1 业务仓库操作（nested / sibling）
 
@@ -26,8 +26,8 @@ python3 scripts/vibe.py repos checkout                # 按 repos.lock 还原各
 
 ### 1.2 版本对应（hub ↔ 业务仓库）
 
-- **开发期不锁定**：各仓库跟随任务分支，任务卡记录分支与 PR；不要频繁改 `repos.lock`。
-- **发布时锁定**：`/release-plan` 中执行 `repos lock --release REL-xxx`（要求各仓库干净且提交已推送），`repos.lock` 随 REL 一起提交到 hub，并给 hub 打与发布一致的 tag（如 `v1.3.0`）。
+- **开发期不锁定**：各仓库跟随任务分支，交付说明或 PR 关联 TRD；不要频繁改 `repos.lock`。
+- **发布时锁定**：如项目需要锁定版本，可执行 `repos lock --release REL-xxx`（要求各仓库干净且提交已推送），将 `repos.lock` 随发布记录提交。
 - **回溯**：检出 hub 的某个 tag 后执行 `repos checkout`，即可还原该版本对应的全部业务代码。
 
 ## 2. 分支策略（主干开发 Trunk-based）
@@ -35,14 +35,14 @@ python3 scripts/vibe.py repos checkout                # 按 repos.lock 还原各
 | 分支 | 用途 | 命名 |
 |---|---|---|
 | main | 可发布主干，受保护 | — |
-| feature | 功能任务 | `feature/TASK-012-channel-data-source` |
+| feature | 功能开发 | `feature/TRD-001-channel-data-source` |
 | bugfix | 缺陷修复 | `bugfix/BUG-003-null-data-source` |
 | hotfix | 线上紧急修复 | `hotfix/INC-001-render-crash` |
 | spike | 预研，不合入 | `spike/recommendation-sdk` |
 | docs | 控制面文档变更 | `docs/PRD-001-v1.1` |
 
 - 分支短命：建议 ≤ 3 天合入。
-- 跨仓库同一需求：各仓库使用**相同的任务 ID 前缀**，便于追踪。
+- 跨仓库同一需求：各仓库使用**相同的 TRD ID 前缀**，便于追踪。
 
 ## 3. 提交规范（Conventional Commits）
 
@@ -51,16 +51,16 @@ python3 scripts/vibe.py repos checkout                # 按 repos.lock 还原各
 
 <正文：做了什么、为什么>
 
-Refs: TASK-012, TD-001-01
+Refs: TASK-001, TRD-001
 ```
 
 type：`feat | fix | refactor | perf | test | docs | build | ci | chore | revert`。
-简述可中文；`Refs:` 行必须有任务 ID。
+任务提交用中文简述，`Refs:` 行填写 TASK 和 TRD 编号。
 
 ## 4. Pull Request
 
-- 使用 `.github/PULL_REQUEST_TEMPLATE.md`；标题 `[TASK-012] 简述`。
-- 必须包含：关联 ID、变更说明、测试证据、与 TRD 偏差、回滚方式。
+- 使用 `.github/PULL_REQUEST_TEMPLATE.md`；标题 `[TRD-001] 简述`。
+- 必须包含：关联 ID、变更说明、测试结果，按实际情况写兼容性与恢复方式。
 - 合并方式：Squash Merge（保持主干整洁）。
 
 ## 5. 保护与权限

@@ -1,29 +1,16 @@
 ---
 name: implement
-description: 执行一个或多个就绪的开发任务：检查 DoR、同步仓库、分派给前端或后端开发 Agent、收集实现报告、触发代码评审。开发阶段（P5）使用。
-argument-hint: <TASK-ID> [TASK-ID ...]
+description: 根据本地任务卡实现、验证、评审并提交代码。指定 TRD 时按依赖顺序执行任务。
+disable-model-invocation: true
+argument-hint: <TASK-ID 或 TRD-ID>
 ---
 
-# /implement：开发（P5）
+# /implement
 
 输入：$ARGUMENTS
 
-1. 对每个任务：`python3 scripts/vibe.py gate TASK-xxx`；未通过 → 报告缺什么，停止该任务。
-2. 检查依赖任务是否 Done；未完成的放到后面。
-3. `/repo-sync <repo> TASK-xxx` 准备分支。
-4. 按任务卡 `repo`（仓库名）在 `config/repositories.yaml` 中的 `owner_agent` 调用对应子 Agent（通常是 `frontend-dev` 或 `backend-dev`；与任务卡 `assignee` 不一致时停下问人类），分派消息：
-   ```
-   【任务】TASK-xxx：<标题>
-   【目标】完成 covers 中的 TD，交付 PR 与实现报告
-   【必读】tasks/TASK-xxx.md；<TRD/API/UXD 路径>；standards/31-编码规范.md；repos/<仓库名>/AGENTS.md
-   【边界】只修改 repos/<仓库名>；不得修改契约与业务规则
-   【回传】状态 / 产出 / 摘要 / 验证 / 偏差 / 阻塞
-   ```
-   互不依赖、不同仓库的任务可并行分派；同一仓库同一文件区域的任务串行。
-5. 收到回传：
-   - 阻塞 → 任务卡 `Blocked`，把问题带给人类或回退 architect；
-   - 有偏差 → 交 architect 判断是否需要改 TRD（需人类 reopen）；
-   - 完成 → 调用 `code-reviewer` 子 Agent 评审；涉及安全面时再调 `security`。
-6. 评审「需修改」→ 带着意见重新分派给原开发 Agent（最多 2 轮，仍不通过则请人类介入）。
-7. 评审通过 → 提示代码 Owner 人工评审并合并 PR（Agent 不合并）；合并后任务卡状态改为 `Done`。
-8. `python3 scripts/vibe.py trace --write` 更新追踪矩阵。
+1. 指定 TRD 时运行 `python3 scripts/vibe.py tickets <TRD-ID>`，取第一张可开工卡，每完成一张重新读取。指定 TASK 时只处理该卡。每次开工前运行 `python3 scripts/vibe.py gate <TASK-ID> --ready`，读任务、PRD、TRD 与目标仓库规则。
+2. 核对每个目标仓库的当前开发分支与工作区，隔离无关改动。标记 `Doing`。按仓库及设计项调用负责的开发子 Agent，使用本地 [/tdd](../tdd/SKILL.md) 对确认过的行为边界测试先行，实施中运行相关测试和适用的类型检查。
+3. 运行各受影响仓库的全量测试。仅暂存本任务文件，标记 `Review`，用本地 [/code-review](../code-review/SKILL.md) 评审待提交变更。按项目要求处理安全评审。修复后重新验证受影响内容，并复审更新的 diff。
+4. 测试和评审通过后，在各目标仓库当前开发分支提交。提交信息使用中文并关联 TASK 与 TRD。核对各仓库的提交号后，把验证结果和提交号记录到任务卡，标记 `Done`。推送和创建 PR 另需用户授权。
+5. 遇到测试、评审、仓库冲突或提交失败，保留现场，记录原因和已有提交号，标记 `Blocked`，继续处理能够独立开工且工作区不冲突的任务。恢复阻塞任务时先确认原因已解决，明确重试该卡后再恢复 `Todo`。部分仓库已提交时核对已有提交，继续未完成的仓库。

@@ -3,7 +3,11 @@
 
 仅依赖 Python 3 标准库。用法：
 
-    python3 scripts/vibe.py new PRD --title "标题" [--lite] [--refs BRD-001,BRD-002] [--slug name]
+    python3 scripts/vibe.py new PRD --title "标题"
+    python3 scripts/vibe.py new TRD --title "技术方案" --refs PRD-001
+    python3 scripts/vibe.py gate TRD-001 --ready
+    python3 scripts/vibe.py tickets TRD-001
+    python3 scripts/vibe.py gate TASK-001 --ready
     python3 scripts/vibe.py lint
     python3 scripts/vibe.py gate TRD-001
     python3 scripts/vibe.py trace [--write]
@@ -30,6 +34,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -55,6 +60,9 @@ TYPES = {
     "RETRO": ("docs/retro", r"RETRO-\d{3}"),
 }
 
+# 历史文档仍用 TYPES 校验和追踪。只有当前模板支持新建。
+CREATABLE_TYPES = ("PRD", "TRD", "API", "TASK")
+
 DOC_STATUSES = ["Draft", "InReview", "Approved", "Superseded", "Deprecated"]
 TASK_STATUSES = ["Todo", "Doing", "Blocked", "Review", "Done"]
 BUG_STATUSES = ["Open", "Fixing", "Verified", "Closed"]
@@ -79,6 +87,11 @@ REQUIRED_SECTIONS = {
     "REL": ["发布内容", "发布步骤", "验证方案", "回滚方案", "风险"],
     "INC": ["影响", "时间线", "处置", "根因", "改进项"],
     "RETRO": ["回顾范围", "数据", "做得好的", "待改进", "改进项", "知识回灌"],
+}
+
+DEFAULT_SECTIONS = {
+    "PRD": ["背景与目标", "功能范围", "功能需求", "验收标准"],
+    "TRD": ["现状分析", "影响范围", "详细设计", "验证要点"],
 }
 
 FILE_ID_RE = re.compile(r"^([A-Z]+-\d+)")
@@ -131,8 +144,23 @@ class Doc:
         return as_list(self.meta.get("covers"))
 
     @property
+    def ticket(self) -> bool:
+        return self.type == "TASK" and ("blocked_by" in self.meta or "repos" in self.meta)
+
+    @property
+    def blockers(self) -> list:
+        return as_list(self.meta.get("blocked_by"))
+
+    @property
     def lite(self) -> bool:
         return self.meta.get("track") == "lite"
+
+    @property
+    def default_workflow(self) -> bool:
+        """旧轨道和省略 track 的旧模板仍按原有规则处理。"""
+        return self.type in DEFAULT_SECTIONS and "track" not in self.meta and not any(
+            "待确认事项" in title for title in h2_titles(self.clean)
+        )
 
 
 # ---------------------------------------------------------------- 解析
@@ -232,15 +260,18 @@ def _scan_lines(text: str, pattern: re.Pattern) -> list[tuple[str, str]]:
 
 
 def prd_quality_issues(doc: Doc) -> list[str]:
-    """PRD 写作检查：AC 优先级、正文未决标记、需求章节模糊词。"""
+    """检查 PRD 的未决表述、模糊词和旧轨道的验收优先级。"""
     out = []
-    for ac, refs in AC_DEF_RE.findall(doc.clean):
-        if not AC_PRIORITY_RE.search(refs):
-            out.append(f"{ac} 未标注优先级（格式：#### {ac}（{refs.strip() or 'FR-001'}，P0）：标题，可选 P0 / P1 / P2）")
+    default_workflow = doc.default_workflow
+    if not default_workflow:
+        for ac, refs in AC_DEF_RE.findall(doc.clean):
+            if not AC_PRIORITY_RE.search(refs):
+                out.append(f"{ac} 未标注优先级（格式：#### {ac}（{refs.strip() or 'FR-001'}，P0）：标题，可选 P0 / P1 / P2）")
     for title, text in h2_sections(doc.clean):
         if not any(k in title for k in UNRESOLVED_SKIP_SECTIONS):
             for word, line in _scan_lines(text, UNRESOLVED_RE):
-                out.append(f"正文出现未决标记「{word}」，请移入待确认事项表并引用 TBD 编号：{line}")
+                action = "请先确认规则并写入结论" if default_workflow else "请移入待确认事项表并引用 TBD 编号"
+                out.append(f"正文出现未决标记「{word}」，{action}：{line}")
         if any(k in title for k in VAGUE_CHECK_SECTIONS):
             for word, line in _scan_lines(text, VAGUE_RE):
                 out.append(f"「{title}」中出现模糊词「{word}」，请改为可判断的条件或数值：{line}")
@@ -363,6 +394,61 @@ def topology(root: Path) -> str:
 
 # ---------------------------------------------------------------- lint
 
+def ticket_issues(doc: Doc, ids: dict[str, Doc], *, require_complete: bool = False) -> list[str]:
+    """校验新任务卡与所属 TRD 的关系。空模板可以 lint，执行前必须填写。"""
+    issues = []
+    for field_name in ("repos", "covers", "blocked_by"):
+        if not isinstance(doc.meta.get(field_name), list):
+            issues.append(f"{field_name} 必须使用列表")
+    repos = as_list(doc.meta.get("repos"))
+    if not (require_complete or doc.refs or repos or doc.covers or doc.blockers):
+        return issues
+    trd = ids.get(doc.refs[0]) if len(doc.refs) == 1 else None
+    if not trd or trd.type != "TRD":
+        issues.append("任务必须在 refs 中关联一份 TRD")
+    if not repos:
+        issues.append("任务必须在 repos 中指定目标仓库")
+    if not doc.covers:
+        issues.append("任务必须在 covers 中列出覆盖的 TD")
+    if trd and trd.type == "TRD":
+        outside_repos = sorted(set(repos) - set(as_list(trd.meta.get("repos"))))
+        outside_designs = sorted(set(doc.covers) - td_sections(trd).keys())
+        if outside_repos:
+            issues.append(f"仓库超出 {trd.id} 范围：{', '.join(outside_repos)}")
+        if outside_designs:
+            issues.append(f"设计项不属于 {trd.id}：{', '.join(outside_designs)}")
+    for blocker in doc.blockers:
+        dependency = ids.get(blocker)
+        if not dependency:
+            issues.append(f"阻塞任务 {blocker} 不存在")
+        elif not dependency.ticket or dependency.refs != doc.refs:
+            issues.append(f"阻塞任务 {blocker} 必须是同一 TRD 下的任务卡")
+    if require_complete:
+        sections = dict(h2_sections(doc.clean))
+        if not sections.get("交付行为", "").strip():
+            issues.append("任务必须写明交付行为")
+        if not re.search(r"^\s*- \[[ xX]\][ \t]+\S", sections.get("验收标准", ""), re.M):
+            issues.append("任务必须至少写一项可验证的验收标准")
+    return issues
+
+
+def ticket_cycles(docs: list[Doc]) -> list[tuple[Doc, list[str]]]:
+    """按 TRD 检查依赖图，使有环的任务组不会影响其他 TRD。"""
+    groups: dict[str, dict[str, Doc]] = {}
+    for doc in docs:
+        if doc.ticket and len(doc.refs) == 1:
+            groups.setdefault(doc.refs[0], {})[doc.id] = doc
+    cycles = []
+    for group in groups.values():
+        graph = {doc.id: [ref for ref in doc.blockers if ref in group] for doc in group.values()}
+        try:
+            TopologicalSorter(graph).prepare()
+        except CycleError as exc:
+            cycle = exc.args[1]
+            cycles.append((group[cycle[0]], cycle))
+    return cycles
+
+
 def lint_doc(doc: Doc, all_ids: dict[str, Doc], root: Path) -> list[str]:
     rel = doc.path.relative_to(root)
     out = []
@@ -399,7 +485,13 @@ def lint_doc(doc: Doc, all_ids: dict[str, Doc], root: Path) -> list[str]:
     key = f"{doc.type}-lite" if doc.lite and f"{doc.type}-lite" in REQUIRED_SECTIONS else doc.type
     titles = h2_titles(doc.clean)
     frozen = doc.status in FROZEN_STATUSES
-    for sec in REQUIRED_SECTIONS.get(key, []):
+    default_workflow = doc.default_workflow
+    sections = DEFAULT_SECTIONS[doc.type] if default_workflow else REQUIRED_SECTIONS.get(key, [])
+    if doc.ticket:
+        sections = ["交付行为", "验收标准"]
+        for msg in ticket_issues(doc, all_ids):
+            err(msg)
+    for sec in sections:
         if frozen and doc.type == "PRD" and sec in PRD_NEW_SECTIONS:
             continue
         if not any(sec in t for t in titles):
@@ -416,7 +508,8 @@ def lint_doc(doc: Doc, all_ids: dict[str, Doc], root: Path) -> list[str]:
         covered = {f for _, refs in acs for f in FR_REF_RE.findall(refs)}
         for f in frs:
             if f.startswith("FR-") and f not in covered:
-                err(f"{f} 没有对应的验收标准 AC（格式：#### AC-001（{f}，P0）：标题）")
+                ac_ref = f if default_workflow else f"{f}，P0"
+                err(f"{f} 没有对应的验收标准 AC（格式：#### AC-001（{ac_ref}）：标题）")
         if not frozen:
             for msg in prd_quality_issues(doc):
                 err(msg)
@@ -444,9 +537,12 @@ def lint(root: Path) -> list[str]:
     all_tds = {td for d in docs if d.type == "TRD" for td in td_sections(d)}
     for d in docs:
         issues.extend(lint_doc(d, ids, root))
-        for c in d.covers:
-            if c.startswith("TD-") and c not in all_tds:
-                issues.append(f"{d.path.relative_to(root)}: covers 中的设计项 {c} 不存在")
+        if not d.ticket:
+            for c in d.covers:
+                if c.startswith("TD-") and c not in all_tds:
+                    issues.append(f"{d.path.relative_to(root)}: covers 中的设计项 {c} 不存在")
+    for ticket, cycle in ticket_cycles(docs):
+        issues.append(f"{ticket.path.relative_to(root)}: 任务依赖存在循环：{' → '.join(cycle)}")
     issues.extend(lint_repos(root))
     return issues
 
@@ -481,8 +577,19 @@ def trace(root: Path) -> str:
     if not prds:
         out.append("暂无 PRD。")
     for prd in prds:
-        out += [f"## {prd.id} {prd.meta.get('title', '')}（{prd.status}）", "",
-                "| 需求 | 设计项 | 任务 | 用例 | 缺口 |", "|---|---|---|---|---|"]
+        out += [f"## {prd.id} {prd.meta.get('title', '')}（{prd.status}）", ""]
+        if prd.default_workflow:
+            out += ["| 需求 | 设计项 | 任务 | 缺口 |", "|---|---|---|---|"]
+            for fr, ln in _fr_links(prd, docs, ids).items():
+                designs = ", ".join(ln["tds"])
+                tasks = ", ".join(f"{t.id}({t.status})" for t in ln["tasks"])
+                covered = {td for t in ln["tasks"] for td in t.covers}
+                missing = [td for td in ln["tds"] if td not in covered]
+                gap = "无设计" if not designs else ("无任务：" + ", ".join(missing) if missing else "—")
+                out.append(f"| {fr} | {designs or '—'} | {tasks or '—'} | {gap} |")
+            out.append("")
+            continue
+        out += ["| 需求 | 设计项 | 任务 | 用例 | 缺口 |", "|---|---|---|---|---|"]
         for fr, ln in _fr_links(prd, docs, ids).items():
             gaps = []
             if not ln["tds"] and not prd.lite:
@@ -502,13 +609,52 @@ def trace(root: Path) -> str:
 
 # ---------------------------------------------------------------- 门禁
 
-def gate(root: Path, doc_id: str) -> list[str]:
+def ticket_batch(root: Path, trd_id: str, docs: list[Doc], ids: dict[str, Doc]) -> tuple[list[Doc], list[str]]:
+    """按 TRD 读取任务卡并检查整组是否可用于开发调度。"""
+    trd = ids.get(trd_id)
+    if not trd or trd.type != "TRD":
+        return [], [f"{trd_id} 不是现有的 TRD"]
+    fails = [f"{trd_id}：{issue}" for issue in gate(root, trd_id, ready=True)]
+    tickets = [doc for doc in docs if doc.ticket and trd_id in doc.refs]
+    if not tickets:
+        return [], [*fails, f"{trd_id} 尚无任务卡，请先运行 to-tickets"]
+    paths = {str(doc.path.relative_to(root)) for doc in tickets}
+    fails.extend(issue for issue in lint(root) if issue.partition(": ")[0] in paths)
+    for doc in tickets:
+        fails.extend(f"{doc.path.relative_to(root)}: {issue}" for issue in ticket_issues(doc, ids, require_complete=True))
+    covered = {td for doc in tickets for td in doc.covers}
+    for td in sorted(td_sections(trd).keys() - covered):
+        fails.append(f"{td} 没有任务卡覆盖")
+    return tickets, list(dict.fromkeys(fails))
+
+
+def pending_blockers(doc: Doc, ids: dict[str, Doc]) -> list[str]:
+    """返回尚未完成的前置任务。调用方先校验依赖图。"""
+    return [ref for ref in doc.blockers if ids[ref].status != "Done"]
+
+
+def gate(root: Path, doc_id: str, *, ready: bool = False) -> list[str]:
+    """检查文档能否送审或任务卡是否完整。ready 额外检查阶段就绪。"""
     docs = scan(root)
     ids = index(docs)
     doc = ids.get(doc_id)
     if doc is None:
         return [f"文档 {doc_id} 不存在"]
+    if ready and doc.ticket and len(doc.refs) == 1:
+        _, fails = ticket_batch(root, doc.refs[0], docs, ids)
+        if doc.status not in ("Todo", "Doing", "Review"):
+            fails.append(f"{doc.id} 当前状态为 {doc.status}，不能开始或继续实施")
+        if not fails:
+            fails.extend(f"前置任务 {ref} 尚未 Done" for ref in pending_blockers(doc, ids))
+        return fails
     fails = [i.split(": ", 1)[1] for i in lint(root) if i.startswith(str(doc.path.relative_to(root)) + ":")]
+    if ready:
+        if doc.ticket:
+            return [*fails, "任务必须在 refs 中关联一份 TRD"]
+        if doc.type not in DEFAULT_SECTIONS:
+            return ["--ready 只支持 PRD、TRD 或新格式任务卡"]
+        if doc.status != "Approved":
+            fails.append(f"{doc_id} 状态为 {doc.status}，需先 Approved")
 
     for r in doc.refs:
         ref = ids.get(r)
@@ -517,16 +663,36 @@ def gate(root: Path, doc_id: str) -> list[str]:
     for row in open_tbds(doc):
         fails.append(f"存在未关闭的待确认事项 {row[0]}：{row[1] if len(row) > 1 else ''}")
 
+    if doc.type == "PRD" and doc.default_workflow and not fr_defs(doc):
+        fails.append("PRD 至少需要一条带 FR 编号的需求及其验收标准")
+    if doc.type == "TRD" and (doc.default_workflow or ready):
+        prd_refs = [r for r in doc.refs if r in ids and ids[r].type == "PRD"]
+        if len(prd_refs) != 1:
+            fails.append("TRD 必须在 refs 中关联一份 PRD")
+        repos = as_list(doc.meta.get("repos"))
+        if not repos:
+            fails.append("TRD 必须在 repos 中指定目标仓库")
+        else:
+            allowed_repos = {"hub"} if topology(root) == "monorepo" else {"hub", *(repo_keys(root) or [])}
+            for repo in repos:
+                if repo not in allowed_repos:
+                    fails.append(f"目标仓库 {repo} 未登记（可选：{', '.join(sorted(allowed_repos))}）")
+
     if doc.type == "TRD" and not doc.lite:
         for prd_id in doc.refs:
             prd = ids.get(prd_id)
             if not prd or prd.type != "PRD":
                 continue
-            covered = {f for t in docs if t.type == "TRD" and prd_id in t.refs for frs in td_sections(t).values() for f in frs}
+            designs = [doc] if doc.default_workflow else [
+                t for t in docs if t.type == "TRD" and prd_id in t.refs
+            ]
+            covered = {f for t in designs for frs in td_sections(t).values() for f in frs}
             for fr in fr_defs(prd):
                 if fr not in covered:
                     fails.append(f"{prd_id}/{fr} 没有被任何设计项（TD）覆盖")
-    if doc.type == "TASK":
+    if doc.ticket:
+        fails.extend(ticket_issues(doc, ids, require_complete=True))
+    elif doc.type == "TASK":
         repo = str(doc.meta.get("repo", ""))
         keys = repo_keys(root)
         if not repo or repo == "待填写":
@@ -553,7 +719,7 @@ def gate(root: Path, doc_id: str) -> list[str]:
                 fails.append(f"用例 {r['id']} 失败但未关联 BUG")
     if doc.type == "REL" and not any(ids.get(r) and ids[r].type == "TEST" for r in doc.refs):
         fails.append("发布计划必须在 refs 中关联至少一个 TEST")
-    return fails
+    return list(dict.fromkeys(fails))
 
 
 # ---------------------------------------------------------------- 审批 / 变更（仅人类）
@@ -616,13 +782,14 @@ def _template(root: Path, name: str) -> Path:
 def new_doc(root: Path, doc_type: str, title: str, lite: bool = False, refs=(), slug: str = "") -> Path:
     doc_type = doc_type.upper()
     if doc_type not in TYPES:
-        raise VibeError(f"未知文档类型 {doc_type}，可选：{', '.join(TYPES)}")
+        raise VibeError(f"未知文档类型 {doc_type}，可新建：{', '.join(CREATABLE_TYPES)}")
+    if doc_type not in CREATABLE_TYPES:
+        raise VibeError(f"{doc_type} 已停止新建，可选：{', '.join(CREATABLE_TYPES)}")
     if lite and doc_type not in ("PRD", "TRD"):
         raise VibeError("只有 PRD 与 TRD 有轻量模板（--lite）")
     folder, id_re = TYPES[doc_type]
-    width = 4 if doc_type == "ADR" else 3
     nums = [int(d.id.split("-")[1]) for d in scan(root) if d.type == doc_type and re.fullmatch(id_re, d.id)]
-    num = f"{(max(nums) + 1) if nums else 1:0{width}d}"
+    num = f"{max(nums, default=0) + 1:03d}"
     doc_id = f"{doc_type}-{num}"
     tpl = _template(root, f"{doc_type}-lite" if lite else doc_type).read_text(encoding="utf-8")
     text = (tpl.replace("{{ID}}", doc_id).replace("{{TITLE}}", title)
@@ -639,7 +806,7 @@ def new_doc(root: Path, doc_type: str, title: str, lite: bool = False, refs=(), 
 def status(root: Path, brief: bool = False) -> str:
     docs = scan(root)
     if not docs:
-        return "【项目状态】尚无正式文档。使用 /vibe-start <需求描述>（Codex 中为 $vibe-start）开始。"
+        return "【项目状态】尚无正式文档。使用 /write-prd <需求描述>（Codex 中为 $write-prd）开始。"
     out = ["【项目状态】"]
     counts: dict[str, dict[str, int]] = {}
     for d in docs:
@@ -897,7 +1064,7 @@ def main(argv=None) -> int:
     ap.add_argument("--root", help="项目根目录（含 config/project.yaml）")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("new", help="按模板新建文档")
-    p.add_argument("type")
+    p.add_argument("type", help=f"可新建类型：{', '.join(CREATABLE_TYPES)}")
     p.add_argument("--title", required=True)
     p.add_argument("--lite", action="store_true")
     p.add_argument("--refs", default="")
@@ -905,6 +1072,9 @@ def main(argv=None) -> int:
     sub.add_parser("lint", help="校验所有文档")
     p = sub.add_parser("gate", help="检查文档门禁")
     p.add_argument("id")
+    p.add_argument("--ready", action="store_true", help="检查 PRD、TRD 或任务卡能否进入下一阶段")
+    p = sub.add_parser("tickets", help="检查 TRD 的任务覆盖并列出可开工任务")
+    p.add_argument("trd_id")
     p = sub.add_parser("trace", help="生成需求追踪矩阵")
     p.add_argument("--write", action="store_true", help="写入 docs/traceability.md")
     p = sub.add_parser("status", help="项目状态")
@@ -946,13 +1116,31 @@ def main(argv=None) -> int:
             print(f"lint：{'通过' if not issues else f'{len(issues)} 个问题'}")
             return 1 if issues else 0
         elif args.cmd == "gate":
-            fails = gate(root, args.id)
+            fails = gate(root, args.id, ready=args.ready)
             if fails:
                 print(f"❌ {args.id} 门禁未通过：")
                 for f in fails:
                     print(f"  - {f}")
                 return 1
-            print(f"✅ {args.id} 门禁检查通过，可提交人工审批：python3 scripts/vibe.py approve {args.id} --by <姓名>")
+            if args.ready and args.id.startswith("TASK-"):
+                print(f"✅ {args.id} 可以实施")
+            elif args.ready:
+                print(f"✅ {args.id} 已批准，可以进入下一阶段")
+            elif args.id.startswith("TASK-"):
+                print(f"✅ {args.id} 任务卡检查通过")
+            else:
+                print(f"✅ {args.id} 门禁检查通过，可提交人工审批：python3 scripts/vibe.py approve {args.id} --by <姓名>")
+        elif args.cmd == "tickets":
+            docs = scan(root)
+            ids = index(docs)
+            tickets, fails = ticket_batch(root, args.trd_id, docs, ids)
+            if fails:
+                print("\n".join(fails))
+                return 1
+            for task in sorted(tickets, key=lambda doc: (doc.status != "Todo" or bool(pending_blockers(doc, ids)), doc.id)):
+                pending = pending_blockers(task, ids)
+                state = f"等待 {', '.join(pending)}" if pending else "可开工"
+                print(f"{task.id} {task.status} {state if task.status == 'Todo' else ''} {task.meta['title']}".strip())
         elif args.cmd == "trace":
             text = trace(root)
             if args.write:

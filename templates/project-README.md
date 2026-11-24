@@ -1,6 +1,6 @@
 # <项目名> · 研发控制面
 
-> 本仓库是 <项目名> 的控制面（Control Plane）：存放项目知识、正式文档、任务与追踪记录；业务代码在独立的代码仓库中。
+> 本仓库是 <项目名> 的控制面（Control Plane）：存放项目知识、PRD 与 TRD；业务代码在独立的代码仓库中。
 
 ## 项目简介
 
@@ -18,14 +18,14 @@ python3 scripts/vibe.py repos status   # 各仓库分支与改动
 ## 常用命令
 
 ```bash
-python3 scripts/vibe.py status                       # 项目状态、待审批、未关闭 TBD
+python3 scripts/vibe.py status                       # 项目状态与待审批
 python3 scripts/vibe.py lint                         # 校验所有文档
 python3 scripts/vibe.py gate PRD-001                 # 门禁检查
 python3 scripts/vibe.py approve PRD-001 --by 张三     # 审批（仅人类）
-python3 scripts/vibe.py trace --write                # 更新 docs/traceability.md
+python3 scripts/vibe.py gate TRD-001 --ready         # 检查能否开始代码生成
 ```
 
-AI 工具在本仓库根目录启动，需求入口：Claude Code 用 `/vibe-start <需求>`，Codex 用 `$vibe-start <需求>`。
+AI 工具在本仓库根目录启动。Claude Code 用 `/write-prd <需求>`，Codex 用 `$write-prd <需求>`。PRD 和 TRD 获批后，依次用 `to-tickets` 和 `implement`。
 
 ## 研发框架
 

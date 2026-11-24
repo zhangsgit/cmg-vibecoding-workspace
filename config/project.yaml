@@ -6,12 +6,6 @@ name: 我的项目                  # 项目中文名称
 topology: nested               # nested：业务仓库克隆在本仓库 repos/ 下（默认，推荐）；sibling：与本仓库同级；monorepo：代码在 apps/ 下
 language: zh-CN
 
-# 各门禁的人类审批人（填写姓名或 GitHub 账号，多人用英文逗号分隔）
-approver_G0: 业务负责人
+# PRD 和 TRD 的人类审批人（填写姓名或 GitHub 账号）
 approver_G1: 产品负责人
-approver_G2: 设计负责人
 approver_G3: 技术负责人
-approver_G4: 技术负责人
-approver_G5: 代码 Owner
-approver_G6: QA 负责人
-approver_G7: 发布负责人

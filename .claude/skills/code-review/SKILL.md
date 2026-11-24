@@ -1,17 +1,13 @@
 ---
 name: code-review
-description: 对指定 PR、分支或任务的代码变更做 AI 预评审（对照任务卡与 TRD，按评审规范分级输出意见）。开发提交 PR 后、人类评审前使用。
-argument-hint: <TASK-ID | PR 号 | 分支名>
+description: 对待提交代码或已有变更分别核对仓库编码规范和任务验收标准。
+argument-hint: <TASK-ID 或 TRD-ID> [Git 比较基准]
 ---
 
-# /code-review：代码评审
+# /code-review
 
 输入：$ARGUMENTS
 
-1. 确定评审范围：任务卡 → 仓库与分支；PR 号 → `gh pr diff`；分支 → `git diff <default_branch>...<branch>`。
-2. 调用 `code-reviewer` 子 Agent，提供：任务卡路径、TRD / API 路径、仓库路径、diff 获取方式。
-3. 涉及鉴权、敏感数据、上传、新依赖时，同时调用 `security` 子 Agent 评审 diff。
-4. 合并两份意见，按 🔴/🟠/🟡/💬 排序输出给人类，并在任务卡「进展记录」记一条评审结论。
-5. 结论「需修改」：询问人类是否交回开发 Agent 修复（见 `/implement` 第 6 步）。
-
-AI 评审不替代人类批准。
+1. 固定仓库、任务范围和 diff。实施时读取与任务范围一致的 `git diff --cached`，确认没有遗漏的未暂存任务文件。指定基准时先验证该 Git 引用，再用 `git diff <基准>...HEAD`。
+2. 调用 `code-reviewer` 子 Agent 分别检查两方面。规范评审读取仓库规则，检查正确性、边界、契约、安全和可维护性。验收评审按任务卡、PRD 和 TRD 核查交付行为、覆盖范围及测试。
+3. 涉及鉴权、个人信息、资金、上传、第三方集成或新依赖时，调用 `security` 子 Agent。按「规范」「验收」分别报告问题、位置和验证结果。阻塞项消除后再确认可以提交。

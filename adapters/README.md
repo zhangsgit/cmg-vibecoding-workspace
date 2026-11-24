@@ -18,7 +18,7 @@
 
 | 能力 | Claude Code | Codex | 差异与处理 |
 |---|---|---|---|
-| 项目规则入口 | `CLAUDE.md`（`@AGENTS.md`） | `AGENTS.md`（原生读取，第 8 节为 Codex 补充） | — |
+| 项目规则入口 | `CLAUDE.md`（`@AGENTS.md`） | `AGENTS.md`（原生读取） | — |
 | 代码仓库入口 | `CLAUDE.md` = `@AGENTS.md` | `AGENTS.md` | 模板见 `templates/repo/` |
 | 子 Agent | `.claude/agents/*.md` | `.codex/agents/*.toml`（name / description / developer_instructions） | Codex 自定义 Agent 不能单独收窄工具或 sandbox，只读角色改为在指令中硬约束，并由 hook 兜底 |
 | Skill | `.claude/skills/`，`/name` 调用 | `.agents/skills/`，`$name` 或 `/skills` 调用 | `argument-hint` / `$ARGUMENTS` 转为正文说明 |

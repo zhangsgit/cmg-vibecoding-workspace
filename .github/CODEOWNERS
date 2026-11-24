@@ -1,14 +1,9 @@
 # 示例：引入项目后替换为真实 GitHub 账号或团队
 # 正式文档由对应负责人审批；规范与执行层由框架维护人审批
 
-/docs/brd/        @your-org/business-owners
 /docs/prd/        @your-org/product-owners
-/docs/ux/         @your-org/design-owners
 /docs/trd/        @your-org/tech-leads
-/docs/adr/        @your-org/tech-leads
 /docs/api/        @your-org/tech-leads
-/docs/testing/    @your-org/qa-leads
-/docs/release/    @your-org/release-managers
 
 /AGENTS.md        @your-org/framework-maintainers
 /CLAUDE.md        @your-org/framework-maintainers
