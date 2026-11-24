@@ -1,0 +1,5 @@
+interface:
+  display_name: "To Task"
+  short_description: "Split an approved TRD into verifiable tasks"
+policy:
+  allow_implicit_invocation: false
