@@ -110,7 +110,8 @@ DEFAULT_SECTIONS = {
 }
 
 FILE_ID_RE = re.compile(r"^([A-Z]+-\d+)")
-TASK_LIST_RE = re.compile(r"TRD-\d{3}\.md")
+TASK_LIST_SUFFIX = "-tasks.md"
+TASK_LIST_RE = re.compile(rf"TRD-\d{{3}}{re.escape(TASK_LIST_SUFFIX)}")
 TASK_ENTRY_RE = re.compile(r"^##[ \t]+(TASK-\d{3,})(?=[ \t：:\n]|$)[^\n]*(?:\n|$)", re.M)
 FR_DEF_RE = re.compile(r"^###\s+((?:FR|NFR)-\d{3})\b", re.M)
 AC_DEF_RE = re.compile(r"^####\s+(AC-\d{3})\s*[（(]([^）)]*)[）)]", re.M)
@@ -363,6 +364,11 @@ def scan(root: Path) -> list[Doc]:
     return docs
 
 
+def task_list_path(root: Path, trd_id: str) -> Path:
+    """返回指定 TRD 的任务清单路径。"""
+    return root / "tasks" / f"{trd_id}{TASK_LIST_SUFFIX}"
+
+
 def task_list_paths(root: Path) -> list[Path]:
     """列出按 TRD 编号保存的任务清单。"""
     return sorted(p for p in (root / "tasks").glob("*.md") if TASK_LIST_RE.fullmatch(p.name))
@@ -387,7 +393,7 @@ def task_entries(path: Path, text: str) -> list[Doc]:
         if meta:
             meta.setdefault("id", heading.group(1))
             meta.setdefault("type", "TASK")
-            meta.setdefault("refs", [path.stem])
+            meta.setdefault("refs", [path.name.removesuffix(TASK_LIST_SUFFIX)])
         clean = re.sub(r"^###(?=[ \t])", "##", strip_noise(body), flags=re.M)
         docs.append(Doc(heading.group(1), "TASK", path, meta, body, entry, clean, (start, end)))
     return docs
@@ -539,8 +545,9 @@ def lint_doc(doc: Doc, all_ids: dict[str, Doc], root: Path) -> list[str]:
     if doc.ticket:
         if doc.meta.get("id") != doc.id or doc.meta.get("type") != "TASK":
             err("任务小节的编号或类型与元数据不一致")
-        if doc.refs != [doc.path.stem]:
-            err(f"任务只能关联清单所属的 {doc.path.stem}")
+        trd_id = doc.path.name.removesuffix(TASK_LIST_SUFFIX)
+        if doc.refs != [trd_id]:
+            err(f"任务只能关联清单所属的 {trd_id}")
     elif not doc.path.name.startswith(doc.id):
         err(f"文件名 {doc.path.name} 应以 ID {doc.id} 开头")
     if doc.path.parent.relative_to(root).as_posix() != folder:
@@ -700,10 +707,10 @@ def ticket_batch(root: Path, trd_id: str, docs: list[Doc], ids: dict[str, Doc]) 
     if not trd or trd.type != "TRD":
         return [], [f"{trd_id} 不是现有的 TRD"]
     fails = [f"{trd_id}：{issue}" for issue in gate(root, trd_id, ready=True)]
-    path = root / "tasks" / f"{trd_id}.md"
+    path = task_list_path(root, trd_id)
     tickets = [doc for doc in docs if doc.ticket and doc.path == path]
     if not tickets:
-        return [], [*fails, f"{trd_id} 尚无任务卡，请先运行 to-tickets"]
+        return [], [*fails, f"{trd_id} 尚无任务卡，请先运行 to-task"]
     fails.extend(issue for issue in lint(root) if issue.partition(": ")[0] == str(path.relative_to(root)))
     for doc in tickets:
         fails.extend(f"{doc.path.relative_to(root)}: {issue}" for issue in ticket_issues(doc, ids, require_complete=True))
@@ -953,7 +960,7 @@ def new_task(root: Path, title: str, refs, slug: str) -> Path:
     id_re = TYPES["TASK"][1]
     nums = [int(doc.id.split("-")[1]) for doc in scan(root) if doc.ticket and re.fullmatch(id_re, doc.id)]
     doc_id = f"TASK-{max(nums, default=0) + 1:03d}"
-    path = root / "tasks" / f"{trd_id}.md"
+    path = task_list_path(root, trd_id)
     if path.exists():
         text = path.read_text(encoding="utf-8")
         meta, _ = parse_front_matter(text)

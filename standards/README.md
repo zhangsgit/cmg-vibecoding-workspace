@@ -48,7 +48,7 @@ VibeCoding 的默认流程为 PRD → TRD → 任务编排 → 代码生成。PR
 
 1. `/write-prd <需求>` 借助项目内的 `grill-me` 澄清并起草 PRD，由产品负责人批准。
 2. `/write-trd <PRD-ID>` 调研代码并起草 TRD，由技术负责人批准。
-3. `/to-tickets <TRD-ID>` 生成 `tasks/<TRD-ID>.md`，列出任务及依赖。
+3. `/to-task <TRD-ID>` 生成 `tasks/<TRD-ID>-tasks.md`，列出任务及依赖。
 4. `/implement <TRD-ID>` 确认采用任务清单并按依赖连续执行，也可用 `/implement <TASK-ID>` 单独执行一项。每项用本地 `tdd` 和 `code-review` 验证后提交到当前开发分支。全部任务完成后运行一次全量测试。
 
 Codex 中把 `/` 替换为美元符号。历史文档可继续读取和校验。

@@ -8,13 +8,14 @@
 
 ### 变更
 
-- 默认流程为 `write-prd`、`write-trd`、`to-tickets`、`implement`。任务确认后写入 `tasks/`，开发按依赖执行。
+- 默认流程为 `write-prd`、`write-trd`、`to-task`、`implement`。任务确认后写入 `tasks/<TRD-ID>-tasks.md`，开发按依赖执行。
 - `vibe.py tickets` 检查任务覆盖与依赖，`gate TASK-xxx --ready` 检查单卡是否可开工。Codex 同步包含 Skill 的引用资料和调用设置。
 - 清理立项、独立 UI 设计、ADR、QA、发布运维和复盘的框架文件。旧文档仍可校验和追踪，对应类型停止新建。
 
 ### 需人工迁移
 
-- 历史文档仍按原格式校验。已有需求接入新入口时，先确保 TRD 有 `repos` 并已批准，再用 `to-tickets` 编排任务。修改已批准的旧 TRD 前由人类重新打开。
+- 已有任务清单需在升级后手动从 `tasks/<TRD-ID>.md` 改名为 `tasks/<TRD-ID>-tasks.md`。
+- 历史 PRD、TRD 等文档仍按原格式校验。已有需求接入新入口时，先确保 TRD 有 `repos` 并已批准，再用 `to-task` 编排任务。修改已批准的旧 TRD 前由人类重新打开。
 - 各项目自己的 `config/project.yaml` 和 `config/repositories.yaml` 由项目维护。新流程使用 PRD、TRD 两次文档审批。
 
 ## [1.1.0] - 2026-11-23

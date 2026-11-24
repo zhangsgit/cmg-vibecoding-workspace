@@ -25,7 +25,7 @@ python3 scripts/vibe.py approve PRD-001 --by 张三     # 审批（仅人类）
 python3 scripts/vibe.py gate TRD-001 --ready         # 检查能否开始代码生成
 ```
 
-AI 工具在本仓库根目录启动。Claude Code 用 `/write-prd <需求>`，Codex 用 `$write-prd <需求>`。PRD 和 TRD 获批后，依次用 `to-tickets` 和 `implement`。
+AI 工具在本仓库根目录启动。Claude Code 用 `/write-prd <需求>`，Codex 用 `$write-prd <需求>`。PRD 和 TRD 获批后，依次用 `to-task` 和 `implement`。
 
 ## 研发框架
 

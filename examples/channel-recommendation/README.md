@@ -10,7 +10,7 @@
 |---|---|---|
 | P1 需求 | `docs/prd/PRD-001-channel-data-source.md` | InReview |
 | P3 方案 | `docs/trd/TRD-001-channel-data-source.md`、`docs/adr/ADR-0001-frontend-render-dispatch.md` | InReview |
-| P4/P5 任务 | `tasks/TRD-001.md` | Done |
+| P4/P5 任务 | `tasks/TRD-001-tasks.md` | Done |
 | P6 验证 | `docs/testing/TEST-001-channel-data-source.md` | InReview |
 
 文档故意停在 `InReview`：AI 不能把文档改为 Approved（hooks 会拦截），审批必须由人执行。

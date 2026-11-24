@@ -8,7 +8,7 @@
 
 - `/write-prd <需求>` 澄清需求并起草 PRD，由产品负责人批准。
 - `/write-trd <PRD-ID>` 基于已批准的 PRD 起草 TRD，由技术负责人批准。
-- `/to-tickets <TRD-ID>` 提出任务和依赖，确认后写入 `tasks/`。
+- `/to-task <TRD-ID>` 提出任务和依赖，确认后写入 `tasks/`。
 - `/implement <TASK-ID 或 TRD-ID>` 实现任务，自测、评审并提交代码。
 
 `/vibe-status` 查看进度，`/gate-check <ID>` 检查门禁，`/repo-sync` 准备代码仓库。人工审批命令由门禁输出。

@@ -9,7 +9,7 @@
 
 1. `$write-prd <需求>`。先澄清需求，再写规则、页面行为和验收标准。由产品负责人批准。
 2. `$write-trd <PRD-ID>`。调研实际代码，写明改动方案、实施顺序和验证要点。由技术负责人批准。
-3. `$to-tickets <TRD-ID>`。提出分工与依赖，确认后写入 `tasks/`。
+3. `$to-task <TRD-ID>`。提出分工与依赖，确认后写入 `tasks/`。
 4. `$implement <TASK-ID 或 TRD-ID>`。按任务和依赖实现、测试、评审并提交到目标仓库的当前开发分支。
 
 ## 工作规则
@@ -24,7 +24,7 @@
 ## 执行层
 
 - 主会话负责协调，按阶段 Skill 委派给对应子 Agent。子 Agent 由主会话派生，分派格式见 `standards/01-Agent协作规范.md`。
-- Claude Code 使用 `/write-prd`、`/write-trd`、`/to-tickets`、`/implement`。Codex 用相同名称，前缀换成美元符号。
+- Claude Code 使用 `/write-prd`、`/write-trd`、`/to-task`、`/implement`。Codex 用相同名称，前缀换成美元符号。
 - Agent 和 Skill 的来源在 `.claude/`。更改后运行 `python3 scripts/codex_sync.py`，生成 `.codex/agents/` 和 `.agents/skills/`。
 
 <!-- vibe:end -->
@@ -35,7 +35,7 @@
 
 ### 整份 TRD 的任务文档与提交
 
-`$to-tickets` 把已批准 TRD 的任务写入 `tasks/<TRD-ID>.md`。启动 `$implement` 时确认采用对应的任务清单。任务文档记录每项任务的依赖、状态、实际验证和各仓库提交号，用提交号追踪 TASK、TRD 和代码。
+`$to-task` 把已批准 TRD 的任务写入 `tasks/<TRD-ID>-tasks.md`。启动 `$implement` 时确认采用对应的任务清单。任务文档记录每项任务的依赖、状态、实际验证和各仓库提交号，用提交号追踪 TASK、TRD 和代码。
 
 自动提交前用 `$git-commit-message` 根据对应仓库的暂存 diff 生成单行提交信息。格式和类型见 [Git 提交规范](standards/33-Git协作规范.md#3-提交规范)。
 

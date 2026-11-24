@@ -107,7 +107,7 @@ class Base(unittest.TestCase):
             + "\n" + TASK_BODY
         )
         header = fm(verification="Pending", verification_result='""') + "\n# TRD-001 任务清单\n\n"
-        return self.write("tasks/TRD-001.md", header + "\n".join(self.task_sections.values()))
+        return self.write("tasks/TRD-001-tasks.md", header + "\n".join(self.task_sections.values()))
 
 
 class FrontMatterTest(unittest.TestCase):
@@ -507,8 +507,8 @@ class TicketWorkflowTest(Base):
         for title in ("返回栏目", "访问推荐"):
             result = self.task_cli("new", "TASK", "--title", title, "--refs", "TRD-001")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("tasks/TRD-001.md", result.stdout)
-        self.assertEqual([path.name for path in (self.tmp / "tasks").glob("*.md")], ["TRD-001.md"])
+            self.assertIn("tasks/TRD-001-tasks.md", result.stdout)
+        self.assertEqual([path.name for path in (self.tmp / "tasks").glob("*.md")], ["TRD-001-tasks.md"])
         tasks = [doc for doc in vibe.scan(self.tmp) if doc.type == "TASK"]
         self.assertEqual([(task.id, task.meta["title"], task.refs) for task in tasks], [
             ("TASK-001", "返回栏目", ["TRD-001"]), ("TASK-002", "访问推荐", ["TRD-001"]),
@@ -560,7 +560,7 @@ class TicketWorkflowTest(Base):
         for status, message in (("Failed", "集成测试失败"), ("Passed", "全部测试通过")):
             result = self.task_cli("task-finish", "TRD-001", "--status", status, "--result", message)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            text = (self.tmp / "tasks/TRD-001.md").read_text(encoding="utf-8")
+            text = (self.tmp / "tasks/TRD-001-tasks.md").read_text(encoding="utf-8")
             meta, _ = vibe.parse_front_matter(text)
             self.assertEqual(meta["verification"], status)
             self.assertEqual(meta["verification_result"], message)
@@ -598,7 +598,7 @@ class TicketWorkflowTest(Base):
         trd_text = self.trd_path.read_text(encoding="utf-8")
         self.write("docs/trd/TRD-002.md", trd_text.replace("TRD-001", "TRD-002").replace("TD-001-", "TD-002-"))
         task_text = task_path.read_text(encoding="utf-8")
-        self.write("tasks/TRD-002.md", task_text.replace("TRD-001", "TRD-002").replace("TD-001-", "TD-002-"))
+        self.write("tasks/TRD-002-tasks.md", task_text.replace("TRD-001", "TRD-002").replace("TD-001-", "TD-002-"))
 
         commands = [
             ("tickets", "TRD-001"), ("tickets", "TRD-002"), ("gate", "TASK-001", "--ready"),
