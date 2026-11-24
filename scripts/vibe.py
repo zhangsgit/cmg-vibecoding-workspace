@@ -31,10 +31,13 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import hashlib
+import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -58,7 +61,7 @@ TYPES = {
     "TRD": ("docs/trd", r"TRD-\d{3}"),
     "ADR": ("docs/adr", r"ADR-\d{4}"),
     "API": ("docs/api", r"API-\d{3}"),
-    "TASK": ("tasks", r"TASK-\d{3}"),
+    "TASK": ("tasks", r"TASK-\d{3,}"),
     "TEST": ("docs/testing", r"TEST-\d{3}"),
     "BUG": ("docs/testing/bugs", r"BUG-\d{3}"),
     "REL": ("docs/release", r"REL-\d{3}"),
@@ -70,7 +73,14 @@ TYPES = {
 CREATABLE_TYPES = ("PRD", "TRD", "API", "TASK")
 
 DOC_STATUSES = ["Draft", "InReview", "Approved", "Superseded", "Deprecated"]
-TASK_STATUSES = ["Todo", "Doing", "Blocked", "Review", "Done"]
+TASK_STATUSES = ["Todo", "Doing", "Blocked", "Done"]
+TASK_TRANSITIONS = {
+    "Todo": {"Doing", "Blocked"},
+    "Doing": {"Doing", "Done", "Blocked"},
+    "Blocked": {"Todo"},
+    "Done": set(),
+}
+VERIFICATION_STATUSES = ("Pending", "Passed", "Failed")
 BUG_STATUSES = ["Open", "Fixing", "Verified", "Closed"]
 NON_APPROVABLE = {"TASK", "BUG"}
 
@@ -87,7 +97,6 @@ REQUIRED_SECTIONS = {
     "TRD-lite": ["改动方案", "影响范围", "测试要点", "回滚方式", "待确认事项"],
     "ADR": ["背景", "决策", "备选方案", "后果"],
     "API": ["接口概览", "接口定义", "错误码", "兼容策略"],
-    "TASK": ["目标", "输入文档", "范围", "验收标准", "依赖", "进展记录", "阻塞", "实现报告"],
     "TEST": ["测试范围", "测试策略", "测试用例", "测试结果", "结论"],
     "BUG": ["现象", "复现步骤", "期望结果", "实际结果", "根因", "修复"],
     "REL": ["发布内容", "发布步骤", "验证方案", "回滚方案", "风险"],
@@ -101,6 +110,8 @@ DEFAULT_SECTIONS = {
 }
 
 FILE_ID_RE = re.compile(r"^([A-Z]+-\d+)")
+TASK_LIST_RE = re.compile(r"TRD-\d{3}\.md")
+TASK_ENTRY_RE = re.compile(r"^##[ \t]+(TASK-\d{3,})(?=[ \t：:\n]|$)[^\n]*(?:\n|$)", re.M)
 FR_DEF_RE = re.compile(r"^###\s+((?:FR|NFR)-\d{3})\b", re.M)
 AC_DEF_RE = re.compile(r"^####\s+(AC-\d{3})\s*[（(]([^）)]*)[）)]", re.M)
 TD_DEF_RE = re.compile(r"^###\s+(TD-(\d{3})-\d{2})\b", re.M)
@@ -136,6 +147,7 @@ class Doc:
     body: str
     text: str
     clean: str = field(default="")  # 去掉代码块与注释后的正文，用于解析编号
+    task_span: tuple[int, int] | None = None  # 在任务文档中，本节元数据及正文的起止位置
 
     @property
     def status(self) -> str:
@@ -151,7 +163,7 @@ class Doc:
 
     @property
     def ticket(self) -> bool:
-        return self.type == "TASK" and ("blocked_by" in self.meta or "repos" in self.meta)
+        return self.type == "TASK"
 
     @property
     def blockers(self) -> list:
@@ -186,6 +198,11 @@ def _parse_value(raw: str):
     if v.startswith("[") and v.endswith("]"):
         return [x.strip().strip("'\"") for x in v[1:-1].split(",") if x.strip()]
     if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+        if v[0] == '"':
+            try:
+                return json.loads(v)
+            except json.JSONDecodeError:
+                pass  # 保留既有文档中双引号包裹的字面值。
         return v[1:-1]
     return v
 
@@ -327,27 +344,67 @@ def find_root(start: Path) -> Path:
 
 
 def scan(root: Path) -> list[Doc]:
+    """加载正式文档，并将每份任务清单展开为可独立查询的任务。"""
     docs = []
-    for base in ("docs", "tasks"):
-        d = root / base
-        if not d.is_dir():
+    d = root / "docs"
+    for path in sorted(d.rglob("*.md")):
+        if path.is_relative_to(d / "requirements"):
+            continue  # 原始需求可能沿用 PRD 编号，保持原名也不进入正式文档门禁。
+        m = FILE_ID_RE.match(path.name)
+        if not m:
             continue
-        for path in sorted(d.rglob("*.md")):
-            if base == "docs" and path.is_relative_to(d / "requirements"):
-                continue  # 原始需求可能沿用 PRD 编号，保持原名也不进入正式文档门禁。
-            m = FILE_ID_RE.match(path.name)
-            if not m:
-                continue
-            text = path.read_text(encoding="utf-8")
-            meta, body = parse_front_matter(text)
-            doc_id = str(meta.get("id") or m.group(1))
-            doc_type = str(meta.get("type") or doc_id.split("-")[0])
-            docs.append(Doc(doc_id, doc_type, path, meta, body, text, strip_noise(body)))
+        text = path.read_text(encoding="utf-8")
+        meta, body = parse_front_matter(text)
+        doc_id = str(meta.get("id") or m.group(1))
+        doc_type = str(meta.get("type") or doc_id.split("-")[0])
+        docs.append(Doc(doc_id, doc_type, path, meta, body, text, strip_noise(body)))
+    for path in task_list_paths(root):
+        docs.extend(task_entries(path, path.read_text(encoding="utf-8")))
+    return docs
+
+
+def task_list_paths(root: Path) -> list[Path]:
+    """列出按 TRD 编号保存的任务清单。"""
+    return sorted(p for p in (root / "tasks").glob("*.md") if TASK_LIST_RE.fullmatch(p.name))
+
+
+def task_entries(path: Path, text: str) -> list[Doc]:
+    """在原文定位任务小节，保留位置供状态更新，忽略代码块和注释中的示例标题。"""
+    def mask(match):
+        return re.sub(r"[^\n]", " ", match.group())
+
+    list_meta, body = parse_front_matter(text)
+    start_of_body = len(text) - len(body) if list_meta else 0
+    visible = COMMENT_RE.sub(mask, FENCE_RE.sub(mask, text))
+    headings = list(TASK_ENTRY_RE.finditer(visible, start_of_body))
+    docs = []
+    for i, heading in enumerate(headings):
+        start = heading.end()
+        end = headings[i + 1].start() if i + 1 < len(headings) else len(text)
+        start += len(text[start:end]) - len(text[start:end].lstrip("\n"))
+        entry = text[start:end]
+        meta, body = parse_front_matter(entry)
+        if meta:
+            meta.setdefault("id", heading.group(1))
+            meta.setdefault("type", "TASK")
+            meta.setdefault("refs", [path.stem])
+        clean = re.sub(r"^###(?=[ \t])", "##", strip_noise(body), flags=re.M)
+        docs.append(Doc(heading.group(1), "TASK", path, meta, body, entry, clean, (start, end)))
     return docs
 
 
 def index(docs: list[Doc]) -> dict[str, Doc]:
     return {d.id: d for d in docs}
+
+
+def unique_doc(docs: list[Doc], doc_id: str) -> Doc:
+    """只在编号无歧义时返回文档，防止命令操作到另一份清单。"""
+    matches = [doc for doc in docs if doc.id == doc_id]
+    if not matches:
+        raise VibeError(f"文档 {doc_id} 不存在")
+    if len(matches) > 1:
+        raise VibeError(f"文档 {doc_id} 重复，无法确定要操作的文档")
+    return matches[0]
 
 
 def load_repos(root: Path) -> dict[str, dict] | None:
@@ -465,7 +522,7 @@ def lint_doc(doc: Doc, all_ids: dict[str, Doc], root: Path) -> list[str]:
     out = []
 
     def err(msg):
-        out.append(f"{rel}: {msg}")
+        out.append(f"{rel}: {doc.id}：{msg}" if doc.ticket else f"{rel}: {msg}")
 
     if not doc.meta:
         err("缺少 YAML front matter")
@@ -479,7 +536,12 @@ def lint_doc(doc: Doc, all_ids: dict[str, Doc], root: Path) -> list[str]:
     folder, id_re = TYPES[doc.type]
     if not re.fullmatch(id_re, doc.id):
         err(f"ID {doc.id} 与类型 {doc.type} 的格式 {id_re} 不符")
-    if not doc.path.name.startswith(doc.id):
+    if doc.ticket:
+        if doc.meta.get("id") != doc.id or doc.meta.get("type") != "TASK":
+            err("任务小节的编号或类型与元数据不一致")
+        if doc.refs != [doc.path.stem]:
+            err(f"任务只能关联清单所属的 {doc.path.stem}")
+    elif not doc.path.name.startswith(doc.id):
         err(f"文件名 {doc.path.name} 应以 ID {doc.id} 开头")
     if doc.path.parent.relative_to(root).as_posix() != folder:
         err(f"{doc.type} 文档应放在 {folder}/ 下")
@@ -538,13 +600,25 @@ def lint_doc(doc: Doc, all_ids: dict[str, Doc], root: Path) -> list[str]:
 def lint(root: Path) -> list[str]:
     docs = scan(root)
     issues = []
-    seen: dict[str, Path] = {}
+    locations: dict[str, list[Path]] = {}
     for d in docs:
-        if d.id in seen:
-            issues.append(f"{d.path.relative_to(root)}: ID {d.id} 重复（已在 {seen[d.id].relative_to(root)} 中使用）")
-        else:
-            seen[d.id] = d.path
+        locations.setdefault(d.id, []).append(d.path.relative_to(root))
+    for doc_id, paths in locations.items():
+        if len(paths) > 1:
+            names = "、".join(map(str, dict.fromkeys(paths)))
+            issues.extend(f"{path}: ID {doc_id} 重复（{names}）" for path in dict.fromkeys(paths))
     ids = index(docs)
+    for path in task_list_paths(root):
+        meta, _ = parse_front_matter(path.read_text(encoding="utf-8"))
+        verification = meta.get("verification")
+        if verification not in VERIFICATION_STATUSES:
+            issues.append(f"{path.relative_to(root)}: verification 必须为 Pending、Passed 或 Failed")
+        tasks = [doc for doc in docs if doc.path == path]
+        if not tasks:
+            issues.append(f"{path.relative_to(root)}: 任务文档必须包含至少一项任务")
+        if verification in ("Passed", "Failed") and (not all(task.status == "Done" for task in tasks)
+                                                        or not str(meta.get("verification_result", "")).strip()):
+            issues.append(f"{path.relative_to(root)}: 仅在全部任务 Done 后登记整体验证及其结果")
     all_tds = {td for d in docs if d.type == "TRD" for td in td_sections(d)}
     for d in docs:
         issues.extend(lint_doc(d, ids, root))
@@ -626,11 +700,11 @@ def ticket_batch(root: Path, trd_id: str, docs: list[Doc], ids: dict[str, Doc]) 
     if not trd or trd.type != "TRD":
         return [], [f"{trd_id} 不是现有的 TRD"]
     fails = [f"{trd_id}：{issue}" for issue in gate(root, trd_id, ready=True)]
-    tickets = [doc for doc in docs if doc.ticket and trd_id in doc.refs]
+    path = root / "tasks" / f"{trd_id}.md"
+    tickets = [doc for doc in docs if doc.ticket and doc.path == path]
     if not tickets:
         return [], [*fails, f"{trd_id} 尚无任务卡，请先运行 to-tickets"]
-    paths = {str(doc.path.relative_to(root)) for doc in tickets}
-    fails.extend(issue for issue in lint(root) if issue.partition(": ")[0] in paths)
+    fails.extend(issue for issue in lint(root) if issue.partition(": ")[0] == str(path.relative_to(root)))
     for doc in tickets:
         fails.extend(f"{doc.path.relative_to(root)}: {issue}" for issue in ticket_issues(doc, ids, require_complete=True))
     covered = {td for doc in tickets for td in doc.covers}
@@ -647,13 +721,14 @@ def pending_blockers(doc: Doc, ids: dict[str, Doc]) -> list[str]:
 def gate(root: Path, doc_id: str, *, ready: bool = False) -> list[str]:
     """检查文档能否送审或任务卡是否完整。ready 额外检查阶段就绪。"""
     docs = scan(root)
+    try:
+        doc = unique_doc(docs, doc_id)
+    except VibeError as e:
+        return [str(e)]
     ids = index(docs)
-    doc = ids.get(doc_id)
-    if doc is None:
-        return [f"文档 {doc_id} 不存在"]
     if ready and doc.ticket and len(doc.refs) == 1:
         _, fails = ticket_batch(root, doc.refs[0], docs, ids)
-        if doc.status not in ("Todo", "Doing", "Review"):
+        if doc.status not in ("Todo", "Doing"):
             fails.append(f"{doc.id} 当前状态为 {doc.status}，不能开始或继续实施")
         if not fails:
             fails.extend(f"前置任务 {ref} 尚未 Done" for ref in pending_blockers(doc, ids))
@@ -709,17 +784,6 @@ def gate(root: Path, doc_id: str, *, ready: bool = False) -> list[str]:
             fails.append(str(e))
     if doc.ticket:
         fails.extend(ticket_issues(doc, ids, require_complete=True))
-    elif doc.type == "TASK":
-        repo = str(doc.meta.get("repo", ""))
-        keys = repo_keys(root)
-        if not repo or repo == "待填写":
-            fails.append("任务未指定 repo")
-        elif keys is not None and repo not in keys and repo != "hub":
-            fails.append(f"repo {repo} 不在 config/repositories.yaml 中（可选：{', '.join(keys)}，或 hub）")
-        if doc.meta.get("track", "full") == "full" and not doc.covers:
-            fails.append("full 轨道任务必须在 covers 中列出覆盖的 TD")
-        if not doc.refs:
-            fails.append("任务未在 refs 中关联上游 TRD / 设计卡 / BUG")
     if doc.type == "TEST":
         rows = tc_rows(doc)
         covered = {f for r in rows for f in r["frs"]}
@@ -742,10 +806,7 @@ def gate(root: Path, doc_id: str, *, ready: bool = False) -> list[str]:
 # ---------------------------------------------------------------- 审批 / 变更
 
 def _get(root: Path, doc_id: str) -> Doc:
-    doc = index(scan(root)).get(doc_id)
-    if doc is None:
-        raise VibeError(f"文档 {doc_id} 不存在")
-    return doc
+    return unique_doc(scan(root), doc_id)
 
 
 def approve(root: Path, doc_id: str, by: str) -> None:
@@ -837,6 +898,77 @@ def _template(root: Path, name: str) -> Path:
     raise VibeError(f"找不到模板 templates/{name}.md")
 
 
+@contextmanager
+def task_write_lock(root: Path):
+    """分配编号和回写共享清单时加项目级锁，避免并发命令覆盖记录。"""
+    if os.name == "nt":
+        import msvcrt
+
+        path = root / ".vibe" / "cache" / "task-write.lock"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a+b") as stream:
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            yield
+        return
+
+    import fcntl
+
+    directory = root / "tasks"
+    directory.mkdir(exist_ok=True)
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        # 锁目录而不是任务文件，原子替换任务文件后锁仍然有效。
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def write_task_list(path: Path, text: str) -> None:
+    """以完整文档替换原文件，中断时保留上一次写入的内容。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(text)
+        if path.exists():
+            temporary.chmod(path.stat().st_mode & 0o777)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def new_task(root: Path, title: str, refs, slug: str) -> Path:
+    """在已批准 TRD 的任务文档末尾添加一项待补全的任务。"""
+    if len(refs) != 1 or not re.fullmatch(TYPES["TRD"][1], refs[0]):
+        raise VibeError("新任务需要用 --refs 指定一份 TRD")
+    if slug or not title.strip() or len(title.splitlines()) != 1:
+        raise VibeError("任务标题必须为一行非空文本，任务文档名由 TRD 编号决定")
+    trd_id = refs[0]
+    if fails := gate(root, trd_id, ready=True):
+        raise VibeError("TRD 门禁未通过：\n  - " + "\n  - ".join(fails))
+    id_re = TYPES["TASK"][1]
+    nums = [int(doc.id.split("-")[1]) for doc in scan(root) if doc.ticket and re.fullmatch(id_re, doc.id)]
+    doc_id = f"TASK-{max(nums, default=0) + 1:03d}"
+    path = root / "tasks" / f"{trd_id}.md"
+    if path.exists():
+        text = path.read_text(encoding="utf-8")
+        meta, _ = parse_front_matter(text)
+        if meta.get("verification") not in VERIFICATION_STATUSES:
+            raise VibeError(f"{path.name} 缺少有效的 verification 字段")
+        text = set_meta(set_meta(text, "verification", "Pending"), "verification_result", '""')
+    else:
+        text = _template(root, "TASK-LIST").read_text(encoding="utf-8").replace("{{TRD}}", trd_id)
+    entry = _template(root, "TASK").read_text(encoding="utf-8")
+    entry = (entry.replace("{{ID}}", doc_id).replace("{{DATE}}", today())
+             .replace("{{TITLE_VALUE}}", json.dumps(title, ensure_ascii=False)).replace("{{TITLE}}", title))
+    write_task_list(path, text.rstrip() + "\n\n" + entry)
+    return path
+
+
 def new_doc(root: Path, doc_type: str, title: str, lite: bool = False, refs=(), slug: str = "") -> Path:
     doc_type = doc_type.upper()
     if doc_type not in TYPES:
@@ -845,6 +977,9 @@ def new_doc(root: Path, doc_type: str, title: str, lite: bool = False, refs=(), 
         raise VibeError(f"{doc_type} 已停止新建，可选：{', '.join(CREATABLE_TYPES)}")
     if lite and doc_type not in ("PRD", "TRD"):
         raise VibeError("只有 PRD 与 TRD 有轻量模板（--lite）")
+    if doc_type == "TASK":
+        with task_write_lock(root):
+            return new_task(root, title, refs, slug)
     folder, id_re = TYPES[doc_type]
     nums = [int(d.id.split("-")[1]) for d in scan(root) if d.type == doc_type and re.fullmatch(id_re, d.id)]
     num = f"{max(nums, default=0) + 1:03d}"
@@ -857,6 +992,57 @@ def new_doc(root: Path, doc_type: str, title: str, lite: bool = False, refs=(), 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def task_update(root: Path, task_id: str, state: str, result: str | None, commits: list[str]) -> None:
+    """更新单个任务小节，保留同一文档内的其他任务及记录。"""
+    task = _get(root, task_id)
+    if task.task_span is None:
+        raise VibeError(f"{task_id} 不是任务文档中的任务")
+    if state not in TASK_TRANSITIONS.get(task.status, ()):
+        raise VibeError(f"{task_id} 不能从 {task.status} 转为 {state}")
+    if state in ("Doing", "Done") and (fails := gate(root, task_id, ready=True)):
+        raise VibeError(f"{task_id} 门禁未通过：\n  - " + "\n  - ".join(fails))
+    if state in ("Done", "Blocked") and not (result and result.strip()):
+        raise VibeError(f"标记 {state} 时必须用 --result 记录执行结果")
+    repos = as_list(task.meta.get("repos"))
+    recorded = {}
+    for value in [*as_list(task.meta.get("commits")), *commits]:
+        repo, _, sha = value.partition("=")
+        if repo not in repos or not re.fullmatch(r"[0-9a-fA-F]{7,64}", sha):
+            raise VibeError(f"{task_id} 提交记录必须为目标仓库=Git 提交号：{value}")
+        if repo in recorded and recorded[repo] != sha:
+            raise VibeError(f"{task_id} 已登记 {repo} 的提交 {recorded[repo]}")
+        recorded[repo] = sha
+    if state == "Done" and set(repos) - recorded.keys():
+        raise VibeError(f"{task_id} 缺少提交号：{', '.join(sorted(set(repos) - recorded.keys()))}")
+    entry = set_meta(set_meta(task.text, "status", state), "updated", today())
+    if result is not None:
+        entry = set_meta(entry, "result", json.dumps(result.strip(), ensure_ascii=False))
+    if recorded:
+        entry = set_meta(entry, "commits", "[" + ", ".join(f"{repo}={sha}" for repo, sha in recorded.items()) + "]")
+    start, end = task.task_span
+    text = task.path.read_text(encoding="utf-8")
+    if text[start:end] != task.text:
+        raise VibeError(f"{task.path.name} 已变化，请重新读取后重试")
+    write_task_list(task.path, text[:start] + entry + text[end:])
+
+
+def task_finish(root: Path, trd_id: str, state: str, result: str) -> None:
+    """在全部任务完成后登记跨任务的整体验证结果。"""
+    docs = scan(root)
+    tasks, fails = ticket_batch(root, trd_id, docs, index(docs))
+    if fails:
+        raise VibeError("\n".join(fails))
+    if any(task.status != "Done" for task in tasks) or not result.strip():
+        raise VibeError("全部任务 Done 后才能登记整体验证，且 --result 必须说明结果")
+    path = tasks[0].path
+    text = path.read_text(encoding="utf-8")
+    meta, _ = parse_front_matter(text)
+    if meta.get("verification") == "Passed":
+        raise VibeError(f"{trd_id} 的整体验证已通过")
+    text = set_meta(set_meta(text, "verification", state), "verification_result", json.dumps(result.strip(), ensure_ascii=False))
+    write_task_list(path, text)
 
 
 # ---------------------------------------------------------------- 状态
@@ -880,7 +1066,7 @@ def status(root: Path, brief: bool = False) -> str:
         out.append(f"未关闭 TBD（{len(tbds)}）：")
         for d, r in tbds[: 10 if brief else None]:
             out.append(f"  - {d.id}/{r[0]} {r[1] if len(r) > 1 else ''}（负责人：{r[2] if len(r) > 2 else '?'}）")
-    for st, label in (("Doing", "进行中任务"), ("Blocked", "阻塞任务"), ("Review", "评审中任务")):
+    for st, label in (("Doing", "进行中任务"), ("Blocked", "阻塞任务")):
         ts = [d for d in docs if d.type == "TASK" and d.status == st]
         if ts:
             out.append(f"{label}：" + ", ".join(f"{t.id}《{t.meta.get('title', '')}》" for t in ts))
@@ -1190,6 +1376,15 @@ def main(argv=None) -> int:
     p.add_argument("--ready", action="store_true", help="检查 PRD、TRD 或任务卡能否进入下一阶段")
     p = sub.add_parser("tickets", help="检查 TRD 的任务覆盖并列出可开工任务")
     p.add_argument("trd_id")
+    p = sub.add_parser("task-update", help="更新任务状态并记录验证和提交")
+    p.add_argument("task_id")
+    p.add_argument("--status", required=True, choices=TASK_STATUSES)
+    p.add_argument("--result")
+    p.add_argument("--commit", action="append", default=[], metavar="REPO=HASH")
+    p = sub.add_parser("task-finish", help="登记 TRD 的整体验证结果")
+    p.add_argument("trd_id")
+    p.add_argument("--status", required=True, choices=VERIFICATION_STATUSES[1:])
+    p.add_argument("--result", required=True)
     p = sub.add_parser("init-project", help="按已批准的 TRD 初始化独立业务空仓")
     p.add_argument("trd_id")
     p.add_argument("--check", action="store_true", help="检查配置、目标仓库及分支，不创建工程")
@@ -1281,13 +1476,32 @@ def main(argv=None) -> int:
             trd = ids[args.trd_id]
             waiting = {}
             for task in tickets:
-                if task.status == "Todo":
+                if task.status in ("Todo", "Doing"):
                     pending = pending_blockers(task, ids)
                     waiting[task.id] = [*pending, *task_init_waits(root, task, trd)]
-            for task in sorted(tickets, key=lambda doc: (doc.status != "Todo" or bool(waiting.get(doc.id)), doc.id)):
+
+            # 保留同类任务的文档顺序。优先续做进行中的任务。
+            def order(task):
+                if task.id in waiting and not waiting[task.id]:
+                    return 0 if task.status == "Doing" else 1
+                return 2
+
+            for task in sorted(tickets, key=order):
                 reasons = waiting.get(task.id, [])
-                state = f"等待 {'，'.join(reasons)}" if reasons else "可开工"
-                print(f"{task.id} {task.status} {state if task.status == 'Todo' else ''} {task.meta['title']}".strip())
+                state = ""
+                if task.id in waiting:
+                    state = f"等待 {'，'.join(reasons)}" if reasons else ("可恢复" if task.status == "Doing" else "可开工")
+                print(" ".join(filter(None, (task.id, task.status, state, str(task.meta['title'])))))
+            meta, _ = parse_front_matter(tickets[0].path.read_text(encoding="utf-8"))
+            print(f"整体验证 {meta['verification']}")
+        elif args.cmd == "task-update":
+            with task_write_lock(root):
+                task_update(root, args.task_id, args.status, args.result, args.commit)
+            print(f"{args.task_id} {args.status}")
+        elif args.cmd == "task-finish":
+            with task_write_lock(root):
+                task_finish(root, args.trd_id, args.status, args.result)
+            print(f"{args.trd_id} 整体验证 {args.status}")
         elif args.cmd == "trace":
             text = trace(root)
             if args.write:

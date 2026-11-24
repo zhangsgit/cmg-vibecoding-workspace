@@ -11,7 +11,7 @@
 
 > 以下是 VibeCoding 研发协作框架的使用说明（框架拥有，随框架升级更新）。项目自己的介绍见根目录 `README.md`。
 
-VibeCoding 的默认流程为 PRD → TRD → 任务编排 → 代码生成。PRD 写需求与验收，TRD 写方案与验证，任务卡写各项交付和依赖。两份文档分别由产品负责人和技术负责人批准。
+VibeCoding 的默认流程为 PRD → TRD → 任务编排 → 代码生成。PRD 写需求与验收，TRD 写方案与验证，任务文档写该 TRD 下各项任务的交付、依赖和进度。PRD 和 TRD 分别由产品负责人和技术负责人批准。
 
 ## 目录
 
@@ -21,7 +21,7 @@ VibeCoding 的默认流程为 PRD → TRD → 任务编排 → 代码生成。PR
 ├── README.md                 项目首页（初始化时生成一次，归项目所有）
 ├── standards/                研发规范（按需读）
 │   └── local/                项目补充规范（项目层，升级不触碰）
-├── templates/                当前文档、任务卡和项目入口模板
+├── templates/                当前文档、任务和项目入口模板
 ├── .claude/
 │   ├── agents/               项目子 Agent
 │   ├── skills/               项目 Skills（斜杠命令）
@@ -37,7 +37,7 @@ VibeCoding 的默认流程为 PRD → TRD → 任务编排 → 代码生成。PR
 ├── scripts/codex_sync.py     从 .claude/ 生成 Codex 执行层
 ├── config/                   项目配置、代码仓库清单
 ├── docs/                     项目概览、PRD、TRD
-├── tasks/                    本地任务卡
+├── tasks/                    每份 TRD 一份本地任务文档
 ├── repos/                    业务仓库（按仓库名，hub 不跟踪）
 ├── adapters/                 多工具适配说明（Claude Code ↔ Codex 映射）
 ├── tests/                    框架自测
@@ -48,8 +48,8 @@ VibeCoding 的默认流程为 PRD → TRD → 任务编排 → 代码生成。PR
 
 1. `/write-prd <需求>` 借助项目内的 `grill-me` 澄清并起草 PRD，由产品负责人批准。
 2. `/write-trd <PRD-ID>` 调研代码并起草 TRD，由技术负责人批准。
-3. `/to-tickets <TRD-ID>` 确认任务及依赖后写入 `tasks/`。
-4. `/implement <TASK-ID 或 TRD-ID>` 按任务实现，使用本地 `tdd` 和 `code-review` 验证后提交到当前开发分支。
+3. `/to-tickets <TRD-ID>` 生成 `tasks/<TRD-ID>.md`，列出任务及依赖。
+4. `/implement <TRD-ID>` 确认采用任务清单并按依赖连续执行，也可用 `/implement <TASK-ID>` 单独执行一项。每项用本地 `tdd` 和 `code-review` 验证后提交到当前开发分支。全部任务完成后运行一次全量测试。
 
 Codex 中把 `/` 替换为美元符号。历史文档可继续读取和校验。
 

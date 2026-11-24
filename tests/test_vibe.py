@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,7 +61,7 @@ def trd_body(tds):
     return "\n".join(parts) + "\n"
 
 
-TASK_BODY = "\n".join(f"## {s}" for s in ["目标", "输入文档", "范围", "验收标准", "依赖", "进展记录", "阻塞", "实现报告"]) + "\n"
+TASK_BODY = "### 交付行为\n\n查询可用栏目。\n\n### 验收标准\n\n- [ ] 可查询栏目\n"
 
 
 def test_body(rows):
@@ -76,6 +77,7 @@ class Base(unittest.TestCase):
         (self.tmp / "config" / "repositories.yaml").write_text(
             "repositories:\n  demo-backend:\n    owner_agent: backend-dev\n  demo-frontend:\n    owner_agent: frontend-dev\n", encoding="utf-8")
         shutil.copytree(ROOT / "templates", self.tmp / "templates")
+        self.task_sections = {}
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -95,6 +97,17 @@ class Base(unittest.TestCase):
         return self.write("docs/trd/TRD-001.md", fm(id="TRD-001", title="栏目方案", type="TRD", status=status,
                                                     owner="architect", approvers=list(approvers), refs=["PRD-001"],
                                                     updated="2026-11-16") + trd_body(tds))
+
+    def ticket(self, ident, *, blockers=(), status="Todo", covers=("TD-001-01",),
+               repos=("demo-backend", "demo-frontend")):
+        self.task_sections[ident] = (
+            f"## {ident}：查询栏目\n\n"
+            + fm(id=ident, title="查询栏目", type="TASK", status=status, owner="orchestrator",
+                 covers=list(covers), repos=list(repos), blocked_by=list(blockers), updated="2026-11-23")
+            + "\n" + TASK_BODY
+        )
+        header = fm(verification="Pending", verification_result='""') + "\n# TRD-001 任务清单\n\n"
+        return self.write("tasks/TRD-001.md", header + "\n".join(self.task_sections.values()))
 
 
 class FrontMatterTest(unittest.TestCase):
@@ -252,9 +265,7 @@ class GateTest(Base):
     def test_task_gate_requires_repo_and_covers(self):
         self.prd()
         self.trd(status="Approved", approvers=("李四",))
-        self.write("tasks/TASK-001.md", fm(id="TASK-001", title="t", type="TASK", status="Todo", owner="o",
-                                           refs=["TRD-001"], covers=[], track="full", repo="待填写",
-                                           updated="2026-11-16") + TASK_BODY)
+        self.ticket("TASK-001", repos=(), covers=())
         fails = vibe.gate(self.tmp, "TASK-001")
         self.assertTrue(any("repo" in f for f in fails))
         self.assertTrue(any("covers" in f for f in fails))
@@ -337,8 +348,7 @@ class ApproveReopenTest(Base):
             vibe.approve(self.tmp, "TRD-001", "李四")
 
     def test_approve_refuses_task(self):
-        self.write("tasks/TASK-001.md", fm(id="TASK-001", title="t", type="TASK", status="Todo", owner="o",
-                                           updated="2026-11-16") + TASK_BODY)
+        self.ticket("TASK-001")
         with self.assertRaises(vibe.VibeError):
             vibe.approve(self.tmp, "TASK-001", "x")
 
@@ -374,10 +384,13 @@ class NewDocTest(Base):
 
     def test_new_templates_lint_clean(self):
         vibe.new_doc(self.tmp, "API", "接口")
-        vibe.new_doc(self.tmp, "TASK", "任务")
         vibe.new_doc(self.tmp, "PRD", "轻量", lite=True)
         vibe.new_doc(self.tmp, "TRD", "轻量", lite=True)
         self.assertEqual(vibe.lint(self.tmp), [])
+
+    def test_new_task_requires_a_trd(self):
+        with self.assertRaisesRegex(vibe.VibeError, "TRD"):
+            vibe.new_doc(self.tmp, "TASK", "任务")
 
     def test_new_rejects_retired_document_types(self):
         for kind in ["BRD", "UXD", "ADR", "TEST", "BUG", "REL", "INC", "RETRO"]:
@@ -394,9 +407,7 @@ class TraceStatusTest(Base):
     def test_trace_chain_and_gaps(self):
         self.prd()
         self.trd(tds=(("TD-001-01", "FR-001"),))
-        self.write("tasks/TASK-001.md", fm(id="TASK-001", title="t", type="TASK", status="Done", owner="o",
-                                           refs=["TRD-001"], covers=["TD-001-01"], repo="demo-backend",
-                                           updated="2026-11-16") + TASK_BODY)
+        self.ticket("TASK-001", status="Done", repos=("demo-backend",))
         self.write("docs/testing/TEST-001.md", fm(id="TEST-001", title="t", type="TEST", status="Draft", owner="qa",
                                                   refs=["PRD-001"], updated="2026-11-16")
                    + test_body(["| TC-001 | FR-001 | a | b | c | 通过 |"]))
@@ -486,12 +497,74 @@ class TicketWorkflowTest(Base):
         text = trd.read_text(encoding="utf-8").replace("refs: [PRD-001]", "refs: [PRD-001]\nrepos: [demo-backend, demo-frontend]")
         trd.write_text(text, encoding="utf-8")
 
-    def ticket(self, ident, *, blockers=(), status="Todo", covers=("TD-001-01",),
-               repos=("demo-backend", "demo-frontend")):
-        return self.write(f"tasks/{ident}.md", fm(id=ident, title="查询栏目", type="TASK", status=status,
-                          owner="orchestrator", refs=["TRD-001"], covers=list(covers),
-                          repos=list(repos), blocked_by=list(blockers), updated="2026-11-23")
-                          + "## 交付行为\n查询可用的栏目。\n## 验收标准\n- [ ] 可查询栏目\n")
+    def task_cli(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / "scripts/vibe.py"), "--root",
+                               str(self.tmp), *args], capture_output=True, text=True)
+
+    def test_new_tasks_share_the_trd_document(self):
+        for title in ("返回栏目", "访问推荐"):
+            result = self.task_cli("new", "TASK", "--title", title, "--refs", "TRD-001")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("tasks/TRD-001.md", result.stdout)
+        self.assertEqual([path.name for path in (self.tmp / "tasks").glob("*.md")], ["TRD-001.md"])
+        tasks = [doc for doc in vibe.scan(self.tmp) if doc.type == "TASK"]
+        self.assertEqual([(task.id, task.meta["title"], task.refs) for task in tasks], [
+            ("TASK-001", "返回栏目", ["TRD-001"]), ("TASK-002", "访问推荐", ["TRD-001"]),
+        ])
+
+    def test_concurrent_task_creation_keeps_each_entry_and_id(self):
+        titles = [f"验证栏目行为 {number}" for number in range(6)]
+
+        def create(title):
+            return self.task_cli("new", "TASK", "--title", title, "--refs", "TRD-001")
+
+        with ThreadPoolExecutor(max_workers=len(titles)) as workers:
+            for result in workers.map(create, titles):
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        tasks = [doc for doc in vibe.scan(self.tmp) if doc.type == "TASK"]
+        self.assertCountEqual([task.meta["title"] for task in tasks], titles)
+        self.assertEqual([task.id for task in tasks], [f"TASK-{number:03d}" for number in range(1, 7)])
+
+    def test_resume_updates_one_task_and_retries_final_verification(self):
+        self.ticket("TASK-001")
+        self.ticket("TASK-002", covers=("TD-001-02",))
+        early_finish = self.task_cli("task-finish", "TRD-001", "--status", "Passed", "--result", "全量通过")
+        self.assertNotEqual(early_finish.returncode, 0, early_finish.stdout + early_finish.stderr)
+
+        def update(*args):
+            result = self.task_cli("task-update", *args)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        update("TASK-002", "--status", "Doing")
+        result = self.task_cli("tickets", "TRD-001")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        task_rows = [line for line in result.stdout.splitlines() if line.startswith("TASK-")]
+        self.assertIn("TASK-002 Doing", task_rows[0])
+        self.assertIn("TASK-001 Todo", task_rows[1])
+        update("TASK-002", "--status", "Blocked", "--result", "单测失败")
+        tasks = vibe.index(vibe.scan(self.tmp))
+        self.assertEqual(tasks["TASK-001"].status, "Todo")
+        self.assertEqual(tasks["TASK-002"].status, "Blocked")
+        self.assertEqual(tasks["TASK-002"].meta["result"], "单测失败")
+        update("TASK-002", "--status", "Todo")
+        update("TASK-001", "--status", "Doing", "--commit", "demo-backend=" + "a" * 40)
+        partial = self.task_cli("task-update", "TASK-001", "--status", "Done", "--result", "单测和评审通过")
+        self.assertNotEqual(partial.returncode, 0, partial.stdout + partial.stderr)
+        self.assertEqual(vibe.index(vibe.scan(self.tmp))["TASK-001"].status, "Doing")
+        for task_id in ("TASK-001", "TASK-002"):
+            update(task_id, "--status", "Doing")
+            update(task_id, "--status", "Done", "--result", "单测和评审通过",
+                   "--commit", "demo-backend=" + "a" * 40, "--commit", "demo-frontend=" + "b" * 40)
+        for status, message in (("Failed", "集成测试失败"), ("Passed", "全部测试通过")):
+            result = self.task_cli("task-finish", "TRD-001", "--status", status, "--result", message)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            text = (self.tmp / "tasks/TRD-001.md").read_text(encoding="utf-8")
+            meta, _ = vibe.parse_front_matter(text)
+            self.assertEqual(meta["verification"], status)
+            self.assertEqual(meta["verification_result"], message)
+        tasks = [doc for doc in vibe.scan(self.tmp) if doc.type == "TASK"]
+        self.assertEqual([doc.status for doc in tasks], ["Done", "Done"])
+        self.assertEqual(tasks[0].meta["commits"], ["demo-backend=" + "a" * 40, "demo-frontend=" + "b" * 40])
 
     def test_ticket_list_schedules_ready_tasks_and_checks_coverage(self):
         self.ticket("TASK-001", blockers=("TASK-003",))
@@ -506,6 +579,38 @@ class TicketWorkflowTest(Base):
         self.assertEqual(vibe.gate(self.tmp, "TASK-001", ready=True), [])
         self.ticket("TASK-003")
         self.assertTrue(any("TD-001-02" in issue for issue in vibe.gate(self.tmp, "TASK-001", ready=True)))
+
+    def test_ready_tasks_follow_document_order(self):
+        self.ticket("TASK-002", covers=("TD-001-02",))
+        path = self.ticket("TASK-001")
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write("\n```markdown\n## TASK-099：验收示例中的标题\n```\n")
+        result = self.task_cli("tickets", "TRD-001")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rows = [line.split()[0] for line in result.stdout.splitlines() if line.startswith("TASK-")]
+        self.assertEqual(rows, ["TASK-002", "TASK-001"])
+        self.assertIn("整体验证 Pending", result.stdout)
+
+    def test_duplicate_task_id_across_trd_documents_blocks_execution(self):
+        task_path = self.ticket("TASK-001", covers=("TD-001-01", "TD-001-02"))
+        trd_text = self.trd_path.read_text(encoding="utf-8")
+        self.write("docs/trd/TRD-002.md", trd_text.replace("TRD-001", "TRD-002").replace("TD-001-", "TD-002-"))
+        task_text = task_path.read_text(encoding="utf-8")
+        self.write("tasks/TRD-002.md", task_text.replace("TRD-001", "TRD-002").replace("TD-001-", "TD-002-"))
+
+        commands = [
+            ("tickets", "TRD-001"), ("tickets", "TRD-002"), ("gate", "TASK-001", "--ready"),
+            ("task-update", "TASK-001", "--status", "Doing"),
+        ]
+        for command in commands:
+            with self.subTest(command=command):
+                result = self.task_cli(*command)
+                output = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertIn("TASK-001", output)
+                self.assertIn("重复", output)
+        tasks = [doc for doc in vibe.scan(self.tmp) if doc.type == "TASK"]
+        self.assertEqual([doc.status for doc in tasks], ["Todo", "Todo"])
 
     def test_invalid_dependencies_design_and_repository_are_reported(self):
         self.ticket("TASK-001", blockers=("TASK-002", "TASK-009"), repos=("other",), covers=("TD-002-01",))

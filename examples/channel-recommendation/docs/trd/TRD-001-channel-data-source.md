@@ -7,6 +7,7 @@ version: 1.0
 owner: architect
 approvers: []
 refs: [PRD-001]
+repos: [demo-backend, demo-frontend]
 track: full
 updated: 2026-11-16
 ---

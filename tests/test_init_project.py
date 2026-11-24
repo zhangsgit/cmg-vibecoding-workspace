@@ -78,11 +78,7 @@ class InitProjectTest(Base):
 
     def test_task_readiness_only_waits_for_its_own_new_repos(self):
         for num, key in ((1, "demo-frontend"), (2, "demo-backend")):
-            path = vibe.new_doc(self.tmp, "TASK", f"任务 {num}", refs=["TRD-001"])
-            text = vibe.set_meta(path.read_text(encoding="utf-8"), "repos", f"[{key}]")
-            text = vibe.set_meta(text, "covers", f"[TD-001-0{num}]")
-            path.write_text(text.replace("<!--", "本次交付行为。\n\n<!--", 1)
-                            + "\n- [ ] 可以运行验证。\n", encoding="utf-8")
+            self.ticket(f"TASK-{num:03d}", repos=(key,), covers=(f"TD-001-{num:02d}",))
         self.assertEqual(vibe.gate(self.tmp, "TASK-001", ready=True), [])
         self.assertIn("尚未初始化", "\n".join(vibe.gate(self.tmp, "TASK-002", ready=True)))
         listed = subprocess.run([sys.executable, str(ROOT / "scripts/vibe.py"), "--root", str(self.tmp),

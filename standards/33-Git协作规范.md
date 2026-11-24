@@ -44,18 +44,19 @@ python3 scripts/vibe.py repos checkout                # 按 repos.lock 还原各
 - 分支短命：建议 ≤ 3 天合入。
 - 跨仓库同一需求：各仓库使用**相同的 TRD ID 前缀**，便于追踪。
 
-## 3. 提交规范（Conventional Commits）
+## 3. 提交规范
 
-```
-<type>(<scope>): <简述>
+常规开发提交和 `/implement` 的任务提交均根据实际 Git diff 生成一行 Conventional Commits 提交信息，格式为 `<type>: <description>`。
 
-<正文：做了什么、为什么>
+- `type` 使用 `feat`、`fix`、`refactor`、`perf`、`docs`、`test`、`build`、`ci`、`chore` 或 `style`。
+- `description` 使用简体中文，准确概括核心变更。优先用「新增」「修复」「优化」「重构」「调整」「移除」「升级」等动词开头。省去重复表达和无关的实现细节，只写 diff 能证实的内容。
+- 提交信息只写标题行。省略 scope、正文和尾注。单独生成时只输出这一行，省略 Markdown、引号和解释。
 
-Refs: TASK-001, TRD-001
-```
+本地提交使用该仓库的暂存 diff。自动实施任务时，由 `/git-commit-message` 生成提交信息。任务文档通过每项任务的编号和各仓库提交号关联 TASK、TRD 和实际提交。
 
-type：`feat | fix | refactor | perf | test | docs | build | ci | chore | revert`。
-任务提交用中文简述，`Refs:` 行填写 TASK 和 TRD 编号。
+`/init-project` 的首次模板提交由初始化脚本生成，沿用其工程恢复所需的签名格式。
+
+例如 `fix: 修复任务恢复时重复提交的问题`。
 
 ## 4. Pull Request
 

@@ -1,6 +1,6 @@
 # 示例：栏目支持第三方推荐数据源（端到端）
 
-本示例用于回查旧版 TASK、ADR 和 TEST 的兼容行为。新需求按 [默认流程](../../standards/00-流程总纲.md) 交付。
+本示例展示 TRD 任务清单、ADR 和 TEST。新需求按 [默认流程](../../standards/00-流程总纲.md) 交付。
 
 演示一个 full 轨道需求从 PRD 到测试的完整制品链，以及**人类审批**环节。
 
@@ -10,7 +10,7 @@
 |---|---|---|
 | P1 需求 | `docs/prd/PRD-001-channel-data-source.md` | InReview |
 | P3 方案 | `docs/trd/TRD-001-channel-data-source.md`、`docs/adr/ADR-0001-frontend-render-dispatch.md` | InReview |
-| P4/P5 任务 | `tasks/TASK-001-backend-data-source.md`、`tasks/TASK-002-frontend-dispatch.md` | Done |
+| P4/P5 任务 | `tasks/TRD-001.md` | Done |
 | P6 验证 | `docs/testing/TEST-001-channel-data-source.md` | InReview |
 
 文档故意停在 `InReview`：AI 不能把文档改为 Approved（hooks 会拦截），审批必须由人执行。
