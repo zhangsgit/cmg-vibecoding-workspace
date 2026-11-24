@@ -273,6 +273,54 @@ class GateTest(Base):
 
 
 class ApproveReopenTest(Base):
+    def review_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "vibe.py"), "--root", str(self.tmp), *args],
+            capture_output=True, text=True,
+        )
+
+    def test_review_approval_requires_configured_approver_and_current_snapshot(self):
+        self.write("config/project.yaml", "project: demo\napprover_G1: 张三\n")
+        path = self.prd(status="Draft", approvers=())
+        review = self.review_cli("review-info", "PRD-001")
+        self.assertEqual(review.returncode, 0, review.stderr)
+        snapshot = review.stdout.splitlines()[-1].split()[-1]
+        args = ("review-approve", "PRD-001", "--snapshot", snapshot, "--by")
+        original = path.read_text(encoding="utf-8")
+        self.assertNotEqual(self.review_cli(*args, "李四").returncode, 0)
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+        path.write_text(original + "\n正文有更新\n", encoding="utf-8")
+        self.assertNotEqual(self.review_cli(*args, "张三").returncode, 0)
+        self.assertEqual(vibe.parse_front_matter(path.read_text(encoding="utf-8"))[0]["status"], "Draft")
+
+        snapshot = self.review_cli("review-info", "PRD-001").stdout.splitlines()[-1].split()[-1]
+        args = ("review-approve", "PRD-001", "--snapshot", snapshot, "--by", "张三")
+        result = self.review_cli(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(vibe.gate(self.tmp, "PRD-001", ready=True), [])
+        approved = path.read_text(encoding="utf-8")
+        self.assertNotEqual(self.review_cli(*args).returncode, 0)
+        self.assertEqual(path.read_text(encoding="utf-8"), approved)
+
+    def test_trd_review_approval_rechecks_upstream_prd(self):
+        self.write("config/project.yaml", "project: demo\napprover_G3: 李四\n")
+        prd = self.prd()
+        trd = self.trd()
+        trd.write_text(vibe.set_meta(trd.read_text(encoding="utf-8"), "repos", "[demo-backend]"), encoding="utf-8")
+        review = self.review_cli("review-info", "TRD-001")
+        self.assertEqual(review.returncode, 0, review.stderr)
+        snapshot = review.stdout.splitlines()[-1].split()[-1]
+        prd.write_text(prd.read_text(encoding="utf-8") + "\n需求有更新\n", encoding="utf-8")
+        result = self.review_cli("review-approve", "TRD-001", "--snapshot", snapshot, "--by", "李四")
+        self.assertIn("重新评审", result.stderr)
+        self.assertEqual(vibe.parse_front_matter(trd.read_text(encoding="utf-8"))[0]["status"], "Draft")
+        review = self.review_cli("review-info", "TRD-001")
+        self.assertEqual(review.returncode, 0, review.stderr)
+        refreshed = review.stdout.splitlines()[-1].split()[-1]
+        result = self.review_cli("review-approve", "TRD-001", "--snapshot", refreshed, "--by", "李四")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(vibe.gate(self.tmp, "TRD-001", ready=True), [])
+
     def test_approve_sets_status_and_approver(self):
         self.prd()
         p = self.trd()

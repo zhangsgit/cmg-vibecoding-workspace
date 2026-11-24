@@ -11,6 +11,15 @@
 
 遇到影响实现的未决问题，向对应负责人确认。PRD 规则存在冲突时，回到 PRD 处理。
 
+## 工程初始化
+
+同一 TRD 可同时登记迭代仓库和新建空仓。`repos` 列出全部目标，`init_repos` 只列新建仓库，写成 `[demo-web@<40 位模板提交>, demo-server@<40 位模板提交>]`。这里只接受已登记的独立 Git 仓库。`init_repos` 缺省或为空时，沿用迭代流程。
+
+- 新建项在 TRD 正文记录工程名、技术栈版本、模板来源与提交、默认分支、安装和构建命令，并把仓库配置填入 `config/repositories.yaml`。迭代项引用现有代码与仓库规则。
+- 新建项须配置目标 `url`、模板 `template_url`、`stack` 和 `build_command`。`project_name` 缺省为仓库键，`default_branch` 缺省为 `main`。需要预装依赖时配置 `install_command`。命令按参数执行，可用 `pnpm install --frozen-lockfile`、`pnpm build` 或 `mvn -B package`。复合操作放入已评审的模板脚本。
+- 模板发布到独立 Git 仓库，由 TRD 固定到完整提交号。模板文件名与 UTF-8 正文可使用 `__PROJECT_NAME__`。Java 模板可用 `__JAVA_PACKAGE__` 表示包名、`__JAVA_PACKAGE_PATH__` 表示包目录，并在业务仓库配置填写 `java_package`。把依赖锁文件、构建入口及仓库的 `AGENTS.md` 随模板提交。实际环境凭证通过本地配置或环境变量注入。
+- TRD 获批后运行 `$init-project <TRD-ID>`。它检查远程是否为空，在临时目录验证构建，再生成首次本地提交。业务任务由 `$implement` 实施。迭代仓库沿用 `$repo-sync` 和 `$implement`。
+
 ## 检查清单
 
 - [ ] 目标仓库、代码路径和实施步骤明确。

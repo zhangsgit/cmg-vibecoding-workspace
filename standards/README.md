@@ -94,7 +94,7 @@ adopt 会生成 `.vibe/` 目录：其中的框架源缓存 `.vibe/cache/` 自带
    - `config/project.yaml`：项目名、拓扑（nested / sibling / monorepo，默认 nested）、各门禁审批人；
    - `config/repositories.yaml`：业务仓库清单，键即仓库名（地址、默认分支、负责的开发 Agent），克隆到 `repos/<仓库名>`；
    - `docs/project/overview.md`：项目背景、术语、系统概览、全局技术约定（**所有 Agent 的共同上下文，务必认真写**）。
-2. **代码仓库**：执行 `python3 scripts/vibe.py repos sync` 把业务仓库批量克隆到 `repos/` 下（hub 通过 `.gitignore` 忽略它们，各仓库各自提交）。每个仓库根目录放入 `templates/repo/AGENTS.md`（补充技术栈、命令、约定）；使用 Claude Code 时再放入 `templates/repo/CLAUDE.md`（内容为 `@AGENTS.md`）。
+2. **代码仓库**：已有业务仓库用 `/repo-sync <仓库名>` 同步。每个仓库维护自己的 `AGENTS.md`，可从 `templates/repo/AGENTS.md` 开始补充技术栈、命令和约定。新增的独立业务仓库先在 Git 平台建空仓，再在获批的 TRD 中登记并用 `/init-project` 初始化。生成流程与模板约定见 [TRD 规范](20-TRD规范.md)。
 3. **GitHub**：替换 `.github/CODEOWNERS` 中的账号，开启 main 分支保护（PR + CI + 人类批准），AI 使用的凭证不授予合并权限。
 4. **开始**：在控制面仓库**根目录**启动 AI 工具（业务代码都在 `repos/` 下，处于 AI 工作目录之内，无需额外授权目录）。
 
@@ -141,6 +141,7 @@ python3 scripts/vibe.py gate PRD-001                 # 门禁检查
 python3 scripts/vibe.py approve PRD-001 --by 张三     # 审批（仅人类）
 python3 scripts/vibe.py reopen PRD-001 --reason "…"  # 重新打开已批准文档（仅人类）
 python3 scripts/vibe.py gate TRD-001 --ready         # 检查能否开始编排任务
+python3 scripts/vibe.py init-project TRD-001 --check # 预检新建仓库
 python3 scripts/vibe.py tickets TRD-001               # 检查任务覆盖和依赖
 python3 scripts/vibe.py trace                       # 查看需求、设计与任务关联
 python3 scripts/vibe.py framework status             # 框架版本与本地改动

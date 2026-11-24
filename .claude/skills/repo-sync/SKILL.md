@@ -8,7 +8,7 @@ argument-hint: [仓库名，如 my-project-server] [TRD-ID]
 
 输入：$ARGUMENTS
 
-1. `topology: monorepo` 时跳过（代码在 `apps/`）。否则执行 `python3 scripts/vibe.py repos sync [仓库名]`：
+1. `topology: monorepo` 时跳过（代码在 `apps/`）。已知 TRD 时先核对 `init_repos`，将未初始化的新建项交给 `/init-project`，仅同步本次迭代的仓库或已完成初始化的仓库。执行 `python3 scripts/vibe.py repos sync [仓库名]`：
    - 缺失的仓库按 `config/repositories.yaml` 克隆到 `repos/<仓库名>`；
    - 已存在且干净的仓库 fetch 后按上游快进；**有未提交改动的只 fetch 并报告**，不要 stash / reset；
    - 输出中出现 ❌ 或「已分叉」：停止并把原文报告给人类。

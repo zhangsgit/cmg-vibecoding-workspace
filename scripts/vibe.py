@@ -5,6 +5,7 @@
 
     python3 scripts/vibe.py new PRD --title "标题"
     python3 scripts/vibe.py new TRD --title "技术方案" --refs PRD-001
+    python3 scripts/vibe.py init-project TRD-001 [--check]
     python3 scripts/vibe.py gate TRD-001 --ready
     python3 scripts/vibe.py tickets TRD-001
     python3 scripts/vibe.py gate TASK-001 --ready
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import hashlib
 import os
 import re
 import subprocess
@@ -36,9 +38,13 @@ import sys
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vibe_framework  # noqa: E402
+
+if TYPE_CHECKING:
+    from vibe_init_project import ProjectSeed
 
 # ---------------------------------------------------------------- 常量
 
@@ -327,6 +333,8 @@ def scan(root: Path) -> list[Doc]:
         if not d.is_dir():
             continue
         for path in sorted(d.rglob("*.md")):
+            if base == "docs" and path.is_relative_to(d / "requirements"):
+                continue  # 原始需求可能沿用 PRD 编号，保持原名也不进入正式文档门禁。
             m = FILE_ID_RE.match(path.name)
             if not m:
                 continue
@@ -367,7 +375,10 @@ def load_repos(root: Path) -> dict[str, dict] | None:
             continue
         m = re.match(r"^    ([\w-]+):\s*(.*)$", line)
         if m and cur:
-            repos[cur][m.group(1)] = m.group(2).strip().strip("\"'")
+            value = m.group(2).strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            repos[cur][m.group(1)] = value
     return repos
 
 
@@ -646,6 +657,7 @@ def gate(root: Path, doc_id: str, *, ready: bool = False) -> list[str]:
             fails.append(f"{doc.id} 当前状态为 {doc.status}，不能开始或继续实施")
         if not fails:
             fails.extend(f"前置任务 {ref} 尚未 Done" for ref in pending_blockers(doc, ids))
+            fails.extend(task_init_waits(root, doc, ids[doc.refs[0]]))
         return fails
     fails = [i.split(": ", 1)[1] for i in lint(root) if i.startswith(str(doc.path.relative_to(root)) + ":")]
     if ready:
@@ -690,6 +702,11 @@ def gate(root: Path, doc_id: str, *, ready: bool = False) -> list[str]:
             for fr in fr_defs(prd):
                 if fr not in covered:
                     fails.append(f"{prd_id}/{fr} 没有被任何设计项（TD）覆盖")
+    if doc.type == "TRD":
+        try:
+            init_seeds(root, doc)
+        except VibeError as e:
+            fails.append(str(e))
     if doc.ticket:
         fails.extend(ticket_issues(doc, ids, require_complete=True))
     elif doc.type == "TASK":
@@ -722,7 +739,7 @@ def gate(root: Path, doc_id: str, *, ready: bool = False) -> list[str]:
     return list(dict.fromkeys(fails))
 
 
-# ---------------------------------------------------------------- 审批 / 变更（仅人类）
+# ---------------------------------------------------------------- 审批 / 变更
 
 def _get(root: Path, doc_id: str) -> Doc:
     doc = index(scan(root)).get(doc_id)
@@ -740,11 +757,52 @@ def approve(root: Path, doc_id: str, by: str) -> None:
     fails = gate(root, doc_id)
     if fails:
         raise VibeError("门禁未通过，不能审批：\n  - " + "\n  - ".join(fails))
+    _record_approval(doc, by)
+
+
+def _record_approval(doc: Doc, by: str) -> None:
+    """按现有文档格式保存审批结果。"""
     approvers = as_list(doc.meta.get("approvers")) + [f"{by.strip()}({today()})"]
     text = set_meta(doc.text, "status", "Approved")
     text = set_meta(text, "approvers", "[" + ", ".join(approvers) + "]")
     text = set_meta(text, "updated", today())
     doc.path.write_text(text, encoding="utf-8")
+
+
+def review_info(root: Path, doc_id: str) -> tuple[Doc, str, str]:
+    """检查可审批状态，返回配置的负责人和本次评审内容的指纹。"""
+    doc = _get(root, doc_id)
+    keys = {"PRD": "approver_G1", "TRD": "approver_G3"}
+    if doc.type not in keys:
+        raise VibeError("评审 Skill 仅支持 PRD 和 TRD")
+    if doc.status not in ("Draft", "InReview"):
+        raise VibeError(f"{doc.id} 当前状态为 {doc.status}，不能通过评审 Skill 审批")
+    key = keys[doc.type]
+    by = project_value(root, key)
+    if not by or by in ("产品负责人", "技术负责人") or re.search(r"[,\[\]\r\n#]", by):
+        raise VibeError(f"请在 config/project.yaml 的 {key} 填写实际审批人姓名或账号")
+    fails = gate(root, doc_id)
+    if fails:
+        raise VibeError("门禁未通过，不能审批：\n  - " + "\n  - ".join(fails))
+
+    # 把引用文档纳入评审范围，避免上游变化后沿用旧的确认。
+    docs = index(scan(root))
+    current = docs.get(doc_id)
+    if current is None or current.text != doc.text:
+        raise VibeError(f"{doc_id} 内容已变化，请重新评审")
+    texts = [by, doc.text, *(docs[ref].text for ref in doc.refs if ref in docs)]
+    snapshot = hashlib.sha256("\0".join(texts).encode("utf-8")).hexdigest()
+    return doc, by, snapshot
+
+
+def review_approve(root: Path, doc_id: str, by: str, snapshot: str) -> None:
+    """登记 Skill 收到的人类确认，核对负责人和当时评审的内容。"""
+    doc, expected_by, current_snapshot = review_info(root, doc_id)
+    if by != expected_by:
+        raise VibeError(f"{doc_id} 的审批人须为项目配置中的 {expected_by}")
+    if snapshot != current_snapshot:
+        raise VibeError(f"{doc_id} 或其引用文档已变化，请重新评审并确认")
+    _record_approval(doc, by)
 
 
 def _bump(version: str) -> str:
@@ -874,6 +932,63 @@ def repo_targets(root: Path, keys=(), include_optional: bool = False) -> list[tu
 
 def _is_repo(path: Path) -> bool:
     return (path / ".git").exists()
+
+
+def init_seeds(root: Path, doc: Doc) -> list[ProjectSeed]:
+    """解析 TRD 明确选中的空仓及其模板提交；其余仓库沿用迭代流程。"""
+    selections = doc.meta.get("init_repos", [])
+    if not isinstance(selections, list):
+        raise VibeError("TRD 的 init_repos 必须是列表，例如 [demo-web@<40 位模板提交>]")
+    if not selections:
+        return []
+    from vibe_init_project import InitError, ProjectSeed
+
+    root = root.resolve()
+    targets = {key: (cfg, path) for key, cfg, path in repo_targets(root, include_optional=True)}
+    chosen = set()
+    seeds = []
+    for item in selections:
+        key, _, revision = item.partition("@")
+        if not SHA_RE.fullmatch(revision):
+            raise VibeError(f"init_repos 的 {item} 应为 仓库名@40位模板提交")
+        if key not in as_list(doc.meta.get("repos")) or key not in targets:
+            raise VibeError(f"init_repos 的 {key} 必须是 repos 中已登记的独立仓库")
+        if key in chosen:
+            raise VibeError(f"init_repos 重复指定仓库 {key}")
+        chosen.add(key)
+        cfg, path = targets[key]
+        if topology(root) == "nested" and path != root / "repos" / key:
+            raise VibeError(f"{key} 在 nested 模式下应初始化到 repos/{key}")
+        if path == root or path in root.parents or any(
+            key != other and (path == p or path in p.parents or p in path.parents)
+            for other, (_, p) in targets.items()
+        ):
+            raise VibeError(f"{key} 的初始化目录与控制面或其他业务仓库重叠：{path}")
+        seed = ProjectSeed(key, cfg, path, revision)
+        try:
+            seed.validate()
+        except InitError as e:
+            raise VibeError(str(e)) from e
+        seeds.append(seed)
+    return seeds
+
+
+def task_init_waits(root: Path, task: Doc, trd: Doc) -> list[str]:
+    """任务只等待它实际用到的新建仓库；迭代仓库可独立开工。"""
+    task_repos = as_list(task.meta.get("repos"))
+    seeds = [seed for seed in init_seeds(root, trd) if seed.key in task_repos]
+    if not seeds:
+        return []
+    from vibe_init_project import InitError, local_state
+
+    waits = []
+    for seed in seeds:
+        try:
+            if local_state(seed, trd.id) != "done":
+                waits.append(f"{seed.key} 尚未初始化，请先执行 init-project {trd.id}")
+        except (InitError, OSError) as e:
+            waits.append(str(e))
+    return waits
 
 
 def _branch(path: Path) -> str:
@@ -1075,6 +1190,9 @@ def main(argv=None) -> int:
     p.add_argument("--ready", action="store_true", help="检查 PRD、TRD 或任务卡能否进入下一阶段")
     p = sub.add_parser("tickets", help="检查 TRD 的任务覆盖并列出可开工任务")
     p.add_argument("trd_id")
+    p = sub.add_parser("init-project", help="按已批准的 TRD 初始化独立业务空仓")
+    p.add_argument("trd_id")
+    p.add_argument("--check", action="store_true", help="检查配置、目标仓库及分支，不创建工程")
     p = sub.add_parser("trace", help="生成需求追踪矩阵")
     p.add_argument("--write", action="store_true", help="写入 docs/traceability.md")
     p = sub.add_parser("status", help="项目状态")
@@ -1082,6 +1200,12 @@ def main(argv=None) -> int:
     p = sub.add_parser("approve", help="【仅人类】审批文档")
     p.add_argument("id")
     p.add_argument("--by", required=True)
+    p = sub.add_parser("review-info", help="查看 PRD 或 TRD 的审批人和评审指纹")
+    p.add_argument("id")
+    p = sub.add_parser("review-approve", help="登记评审 Skill 收到的人类审批确认")
+    p.add_argument("id")
+    p.add_argument("--by", required=True)
+    p.add_argument("--snapshot", required=True)
     p = sub.add_parser("reopen", help="【仅人类】重新打开已批准文档")
     p.add_argument("id")
     p.add_argument("--reason", required=True)
@@ -1130,6 +1254,23 @@ def main(argv=None) -> int:
                 print(f"✅ {args.id} 任务卡检查通过")
             else:
                 print(f"✅ {args.id} 门禁检查通过，可提交人工审批：python3 scripts/vibe.py approve {args.id} --by <姓名>")
+        elif args.cmd == "init-project":
+            doc = _get(root, args.trd_id)
+            if doc.type != "TRD":
+                raise VibeError("init-project 需要已批准的 TRD 编号")
+            fails = gate(root, doc.id, ready=True)
+            if fails:
+                raise VibeError("TRD 门禁未通过：\n  - " + "\n  - ".join(fails))
+            seeds = init_seeds(root, doc)
+            if not seeds:
+                print(f"{doc.id} 未指定新建仓库，可按迭代流程继续")
+            else:
+                from vibe_init_project import InitError, init_projects
+
+                try:
+                    init_projects(root, seeds, doc.id, args.check)
+                except (InitError, OSError) as e:
+                    raise VibeError(str(e)) from e
         elif args.cmd == "tickets":
             docs = scan(root)
             ids = index(docs)
@@ -1137,9 +1278,15 @@ def main(argv=None) -> int:
             if fails:
                 print("\n".join(fails))
                 return 1
-            for task in sorted(tickets, key=lambda doc: (doc.status != "Todo" or bool(pending_blockers(doc, ids)), doc.id)):
-                pending = pending_blockers(task, ids)
-                state = f"等待 {', '.join(pending)}" if pending else "可开工"
+            trd = ids[args.trd_id]
+            waiting = {}
+            for task in tickets:
+                if task.status == "Todo":
+                    pending = pending_blockers(task, ids)
+                    waiting[task.id] = [*pending, *task_init_waits(root, task, trd)]
+            for task in sorted(tickets, key=lambda doc: (doc.status != "Todo" or bool(waiting.get(doc.id)), doc.id)):
+                reasons = waiting.get(task.id, [])
+                state = f"等待 {'，'.join(reasons)}" if reasons else "可开工"
                 print(f"{task.id} {task.status} {state if task.status == 'Todo' else ''} {task.meta['title']}".strip())
         elif args.cmd == "trace":
             text = trace(root)
@@ -1153,6 +1300,14 @@ def main(argv=None) -> int:
             print(status(root, args.brief))
         elif args.cmd == "approve":
             approve(root, args.id, args.by)
+            print(f"✅ {args.id} 已批准（审批人：{args.by}）")
+        elif args.cmd == "review-info":
+            doc, by, snapshot = review_info(root, args.id)
+            print(f"文档 {doc.id} {doc.meta['title']}（版本 {doc.meta.get('version') or '未标注'}）")
+            print(f"审批人 {by}")
+            print(f"评审指纹 {snapshot}")
+        elif args.cmd == "review-approve":
+            review_approve(root, args.id, args.by, args.snapshot)
             print(f"✅ {args.id} 已批准（审批人：{args.by}）")
         elif args.cmd == "reopen":
             reopen(root, args.id, args.reason)

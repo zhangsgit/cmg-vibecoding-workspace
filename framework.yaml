@@ -26,6 +26,7 @@ seed:             # 仅初始化时生成一次，之后归项目所有、升级
   - config/project.yaml
   - config/repositories.yaml
   - docs/project/overview.md
+  docs/requirements/.gitkeep: tasks/.gitkeep
   - .github/CODEOWNERS
   - standards/local/README.md
   README.md: templates/project-README.md
