@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>管理后台原型</title>
+  <link rel="stylesheet" href="https://unpkg.com/@arco-design/web-react@2.66.1/dist/css/arco.min.css">
+  <style>
+    :root { --content-bg: #f1f2f5; }
+    body[arco-theme="dark"] { --content-bg: #17171a; }
+    body {
+      margin: 0;
+      color: var(--color-text-1);
+      background: var(--content-bg);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .startup { max-width: 42rem; margin: 12vh auto; padding: 24px; }
+    .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+    .shell.is-collapsed { grid-template-columns: 64px minmax(0, 1fr); }
+    .sidebar { box-sizing: border-box; border-right: 1px solid var(--color-border); background: var(--color-bg-2); }
+    .brand {
+      display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 20px;
+      border-bottom: 1px solid var(--color-border); overflow: hidden; white-space: nowrap;
+      font-size: 16px; font-weight: 600;
+    }
+    .is-collapsed .brand { justify-content: center; padding: 0; }
+    .mark {
+      display: grid; place-items: center; flex: none; width: 28px; height: 28px;
+      border-radius: 6px; background: #165dff; color: white; font-size: 13px; font-weight: 700;
+    }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      box-sizing: border-box; height: 60px; padding: 0 24px;
+      border-bottom: 1px solid var(--color-border); background: var(--color-bg-2);
+    }
+    .demo-flag {
+      padding: 2px 8px; border-radius: 10px; font-size: 12px; white-space: nowrap;
+      background: rgb(var(--orange-1)); color: rgb(var(--orange-6));
+    }
+    .content { padding: 16px 12px; }
+    .page {
+      min-height: calc(100vh - 92px); border-radius: 4px; overflow: hidden;
+      background: var(--color-bg-2);
+    }
+    .page > h1 { margin: 0; padding: 16px; font-size: 16px; }
+    .search-bar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+      gap: 16px; margin: 0 16px; padding: 16px 0 12px; border-bottom: 1px solid var(--color-border-1);
+    }
+    .filters { display: flex; flex: 1 1 350px; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .filter { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .search-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .table-wrap { padding: 16px; }
+    .field { display: grid; gap: 6px; margin: 0 0 14px; }
+    .field input, .field select {
+      padding: 6px 10px; border: 1px solid var(--color-border); border-radius: 4px;
+      color: var(--color-text-1); background: var(--color-fill-2); font: inherit;
+    }
+    .feedback { color: rgb(var(--red-6)); margin-bottom: 12px; }
+    .actions { display: flex; flex-wrap: wrap; }
+    .dialog-actions { justify-content: flex-end; gap: 8px; }
+    .status { display: inline-flex; align-items: center; gap: 6px; }
+    .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--gray-6)); }
+    .status.is-enabled::before { background: rgb(var(--green-6)); }
+    .empty { padding: 36px 16px; text-align: center; color: var(--color-text-3); }
+    @media (max-width: 740px) {
+      .shell, .shell.is-collapsed { grid-template-columns: 1fr; }
+      .sidebar { border-right: 0; }
+      .topbar { padding-inline: 12px; }
+      .demo-flag { display: none; }
+      .filters { flex-basis: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <p class="startup" id="startup" role="status">正在加载原型，请稍候。若页面一直停在这里，请检查网络后刷新。</p>
+    <noscript>请启用 JavaScript 后重新打开原型。</noscript>
+  </div>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/dayjs@1.11.13/dayjs.min.js"></script>
+  <script src="https://unpkg.com/@arco-design/web-react@2.66.1/dist/arco.min.js"></script>
+  <script src="https://unpkg.com/@arco-design/web-react@2.66.1/dist/arco-icon.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
+  <script>
+    if (!window.React || !window.ReactDOM || !window.arco || !window.arcoicon || !window.Babel) {
+      document.getElementById("startup").textContent = "原型依赖加载失败。请检查网络连接后刷新。";
+    }
+  </script>
+  <script type="text/babel" data-presets="react">
+    const {useEffect, useState} = React;
+    const {Breadcrumb, Button, Input, Menu, Modal, Select, Space, Table} = arco;
+    const {IconLanguage, IconMenuFold, IconMenuUnfold, IconMoonFill, IconPlus, IconRefresh, IconSafe, IconSearch, IconSun} = arcoicon;
+
+    // 首次生成时按 PRD 选择启用的模块，可以追加业务页面。
+    const enabledModules = ["users", "roles", "menus"];
+    const dictionary = {
+      "zh-CN": {
+        app: "管理后台原型", system: "系统管理", users: "用户管理", roles: "角色管理", menus: "菜单管理",
+        name: "名称", filterName: "关键词", userCode: "账号", roleCode: "角色编码", menuPath: "菜单路径", status: "状态",
+        enabled: "启用", disabled: "停用", actions: "操作", search: "查询", reset: "重置", add: "新增",
+        edit: "编辑", remove: "删除", save: "保存", cancel: "取消", keyword: "输入名称或标识",
+        empty: "暂无匹配记录", noModules: "暂无启用的页面", duplicate: "此标识已存在。",
+        blank: "请填写名称和标识。", removeTitle: "删除记录", removePrompt: "确认删除这条演示记录？",
+        locale: "界面语言", switchLanguage: "Switch to English", demo: "原型演示", allStatuses: "全部状态",
+        collapse: "收起菜单", expand: "展开菜单", dark: "切换为暗色", light: "切换为亮色",
+        sampleReader: "示例用户", sampleEditor: "演示编辑", sampleAdmin: "管理员", sampleOperator: "运营人员",
+      },
+      "en-US": {
+        app: "Admin prototype", system: "System management", users: "Users", roles: "Roles", menus: "Menus",
+        name: "Name", filterName: "Keyword", userCode: "Username", roleCode: "Role code", menuPath: "Menu path", status: "Status",
+        enabled: "Enabled", disabled: "Disabled", actions: "Actions", search: "Search", reset: "Reset", add: "Add",
+        edit: "Edit", remove: "Delete", save: "Save", cancel: "Cancel", keyword: "Enter a name or identifier",
+        empty: "No matching records", noModules: "No pages enabled", duplicate: "This identifier already exists.",
+        blank: "Enter a name and identifier.", removeTitle: "Delete record", removePrompt: "Delete this demo record?",
+        locale: "Interface language", switchLanguage: "切换到中文", demo: "Prototype demo", allStatuses: "All statuses",
+        collapse: "Collapse menu", expand: "Expand menu", dark: "Switch to dark theme", light: "Switch to light theme",
+        sampleReader: "Demo reader", sampleEditor: "Demo editor", sampleAdmin: "Administrator", sampleOperator: "Operator",
+      },
+    };
+
+    const modules = {
+      users: {
+        codeLabel: "userCode",
+        samples: [
+          {id: 1, nameKey: "sampleReader", code: "demo.reader", enabled: true},
+          {id: 2, nameKey: "sampleEditor", code: "demo.editor", enabled: false},
+        ],
+      },
+      roles: {
+        codeLabel: "roleCode",
+        samples: [
+          {id: 1, nameKey: "sampleAdmin", code: "ADMIN", enabled: true},
+          {id: 2, nameKey: "sampleOperator", code: "OPERATOR", enabled: true},
+        ],
+      },
+      menus: {
+        codeLabel: "menuPath",
+        samples: [
+          {id: 1, nameKey: "system", code: "/system", enabled: true},
+          {id: 2, nameKey: "users", code: "/system/users", enabled: true},
+        ],
+      },
+    };
+
+    function ManagementPage({page, t, rows, updateRows}) {
+      const [input, setInput] = useState("");
+      const [status, setStatus] = useState("");
+      const [filter, setFilter] = useState({query: "", status: ""});
+      const [draft, setDraft] = useState(null);
+      const [pendingDelete, setPendingDelete] = useState(null);
+      const [error, setError] = useState("");
+      const displayName = row => row.nameKey ? t[row.nameKey] : row.name;
+      const filteredRows = rows.filter(row =>
+        (!filter.status || String(row.enabled) === filter.status) &&
+        [displayName(row), row.code].some(value => value.toLowerCase().includes(filter.query)));
+
+      function openEditor(row) {
+        setError("");
+        setDraft(row
+          ? {id: row.id, name: displayName(row), code: row.code, enabled: row.enabled}
+          : {name: "", code: "", enabled: true});
+      }
+
+      function saveRecord(event) {
+        event.preventDefault();
+        const name = draft.name.trim();
+        const code = draft.code.trim();
+        if (!name || !code) {
+          setError("blank");
+          return;
+        }
+        if (rows.some(row => row.id !== draft.id && row.code.toLowerCase() === code.toLowerCase())) {
+          setError("duplicate");
+          return;
+        }
+        const record = {id: draft.id ?? Math.max(0, ...rows.map(row => row.id)) + 1, name, code, enabled: draft.enabled};
+        updateRows(draft.id ? rows.map(row => row.id === draft.id ? record : row) : [...rows, record]);
+        setDraft(null);
+      }
+
+      const columns = [
+        {title: t.name, render: (_, row) => displayName(row)},
+        {title: t[modules[page].codeLabel], dataIndex: "code"},
+        {title: t.status, render: (_, row) => (
+          <span className={row.enabled ? "status is-enabled" : "status"}>{row.enabled ? t.enabled : t.disabled}</span>
+        )},
+        {title: t.actions, render: (_, row) => (
+          <div className="actions">
+            <Button type="text" size="small" onClick={() => openEditor(row)}>{t.edit}</Button>
+            <Button type="text" size="small" status="danger" onClick={() => setPendingDelete(row)}>{t.remove}</Button>
+          </div>
+        )},
+      ];
+
+      return (
+        <>
+          <section className="page" aria-label={t[page]}>
+            <form className="search-bar" onSubmit={event => {
+              event.preventDefault();
+              setFilter({query: input.trim().toLowerCase(), status});
+            }}>
+              <div className="filters">
+                <label className="filter">
+                  {t.filterName}
+                  <Input className="search" allowClear style={{width: 220}} placeholder={t.keyword}
+                    value={input} onChange={setInput} />
+                </label>
+                <div className="filter">
+                  <span id="status-label">{t.status}</span>
+                  <Select aria-labelledby="status-label" style={{width: 150}} value={status} onChange={setStatus}
+                    options={[
+                      {value: "", label: t.allStatuses},
+                      {value: "true", label: t.enabled},
+                      {value: "false", label: t.disabled},
+                    ]} />
+                </div>
+              </div>
+              <div className="search-actions">
+                <Button type="primary" htmlType="submit" icon={<IconSearch />}>{t.search}</Button>
+                <Button icon={<IconRefresh />} onClick={() => {
+                  setInput("");
+                  setStatus("");
+                  setFilter({query: "", status: ""});
+                }}>{t.reset}</Button>
+                <Button type="primary" icon={<IconPlus />} onClick={() => openEditor(null)}>{t.add}</Button>
+              </div>
+            </form>
+            <div className="table-wrap">
+              {filteredRows.length
+                ? <Table rowKey="id" border={false} columns={columns} data={filteredRows} pagination={false} scroll={{x: 560}} />
+                : <div className="empty" role="status">{t.empty}</div>}
+            </div>
+          </section>
+          {draft && (
+            <Modal title={draft.id ? t.edit : t.add} visible onCancel={() => setDraft(null)} footer={null}>
+              <form onSubmit={saveRecord} noValidate>
+                <label className="field">
+                  {t.name}
+                  <input value={draft.name} onChange={event => setDraft({...draft, name: event.target.value})} required />
+                </label>
+                <label className="field">
+                  {t[modules[page].codeLabel]}
+                  <input value={draft.code} onChange={event => setDraft({...draft, code: event.target.value})} required />
+                </label>
+                <label className="field">
+                  {t.status}
+                  <select value={String(draft.enabled)} onChange={event => setDraft({...draft, enabled: event.target.value === "true"})}>
+                    <option value="true">{t.enabled}</option>
+                    <option value="false">{t.disabled}</option>
+                  </select>
+                </label>
+                {error && <div className="feedback" role="alert">{t[error]}</div>}
+                <div className="actions dialog-actions">
+                  <Button onClick={() => setDraft(null)}>{t.cancel}</Button>
+                  <Button type="primary" htmlType="submit">{t.save}</Button>
+                </div>
+              </form>
+            </Modal>
+          )}
+          {pendingDelete && (
+            <Modal title={t.removeTitle} visible onCancel={() => setPendingDelete(null)}
+              okText={t.remove} cancelText={t.cancel} okButtonProps={{status: "danger"}}
+              onOk={() => {
+                updateRows(rows.filter(row => row.id !== pendingDelete.id));
+                setPendingDelete(null);
+              }}>
+              <p>{t.removePrompt}</p>
+              <strong>{displayName(pendingDelete)}</strong>
+            </Modal>
+          )}
+        </>
+      );
+    }
+
+    function App() {
+      const [locale, setLocale] = useState("zh-CN");
+      const [page, setPage] = useState(enabledModules[0]);
+      const [collapsed, setCollapsed] = useState(false);
+      const [dark, setDark] = useState(false);
+      // 演示记录只保存在当前页面，刷新时恢复初始数据。
+      const [records, setRecords] = useState(() => Object.fromEntries(
+        enabledModules.map(key => [key, modules[key].samples]),
+      ));
+      const t = dictionary[locale];
+      useEffect(() => {
+        document.documentElement.lang = locale;
+        document.title = t.app;
+      }, [locale, t.app]);
+      useEffect(() => {
+        if (dark) document.body.setAttribute("arco-theme", "dark");
+        else document.body.removeAttribute("arco-theme");
+      }, [dark]);
+
+      return (
+        <div className={collapsed ? "shell is-collapsed" : "shell"}>
+          <aside className="sidebar">
+            <div className="brand">
+              <span className="mark" aria-hidden="true">A</span>{!collapsed && t.app}
+            </div>
+            {enabledModules.length > 0 && (
+              <nav aria-label={t.system}>
+                <Menu selectedKeys={[page]} defaultOpenKeys={["system"]} collapse={collapsed}
+                  onClickMenuItem={setPage}>
+                  <Menu.SubMenu key="system" title={<span><IconSafe />{t.system}</span>}>
+                    {enabledModules.map(key => <Menu.Item key={key}>{t[key]}</Menu.Item>)}
+                  </Menu.SubMenu>
+                </Menu>
+              </nav>
+            )}
+          </aside>
+          <div>
+            <header className="topbar">
+              <Space size={12}>
+                <Button type="text" aria-label={collapsed ? t.expand : t.collapse}
+                  icon={collapsed ? <IconMenuUnfold /> : <IconMenuFold />}
+                  onClick={() => setCollapsed(!collapsed)} />
+                <Breadcrumb>
+                  <Breadcrumb.Item>{t.system}</Breadcrumb.Item>
+                  {page && <Breadcrumb.Item>{t[page]}</Breadcrumb.Item>}
+                </Breadcrumb>
+              </Space>
+              <Space size="medium">
+                <span className="demo-flag">{t.demo}</span>
+                <Button shape="circle" icon={<IconLanguage />} aria-label={t.locale} title={t.switchLanguage}
+                  onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")} />
+                <Button shape="circle" icon={dark ? <IconSun /> : <IconMoonFill />}
+                  aria-label={dark ? t.light : t.dark} title={dark ? t.light : t.dark}
+                  onClick={() => setDark(!dark)} />
+              </Space>
+            </header>
+            <main className="content">
+              {page
+                ? <ManagementPage key={page} page={page} t={t} rows={records[page]}
+                    updateRows={rows => setRecords(previous => ({...previous, [page]: rows}))} />
+                : <section className="page"><h1>{t.noModules}</h1></section>}
+            </main>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>

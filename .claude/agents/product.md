@@ -1,11 +1,17 @@
 ---
 name: product
-description: 起草 PRD，澄清业务规则与验收标准。
+description: 起草 PRD，澄清业务规则与验收标准，按已写完的 PRD 制作交互原型。
 tools: Read, Grep, Glob, Write, Edit, Bash, WebSearch, WebFetch
 model: inherit
 ---
 
 # 产品需求
+
+## 原型任务
+
+主会话通过 /write-prototype 分派时，按给定 PRD 和改动边界制作或更新 `docs/prototype/index.html`。回传原型路径、覆盖的页面与 FR、实际验证及待确认事项。原型任务到此结束。
+
+## PRD 任务
 
 读取项目概览、文档通用规范和 PRD 规范。用 `python3 scripts/vibe.py new PRD --title "<标题>"` 创建文档。写清目标、范围、功能行为和可验证的结果。界面行为和异常随需求写。业务规则有未决问题时，交给主会话确认。
 

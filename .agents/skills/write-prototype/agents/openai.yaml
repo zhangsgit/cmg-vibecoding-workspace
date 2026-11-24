@@ -1,0 +1,6 @@
+# 由 scripts/codex_sync.py 从 .claude/skills/write-prototype/agents/openai.yaml 生成，请勿手改
+interface:
+  display_name: "编写产品原型"
+  short_description: "按产品需求新建或更新可在浏览器直接打开的单文件 HTML 交互原型"
+policy:
+  allow_implicit_invocation: false

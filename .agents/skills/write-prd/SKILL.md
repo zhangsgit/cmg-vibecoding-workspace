@@ -16,4 +16,4 @@ description: 从固定目录的需求文件或聊天起草 PRD，也支持已有
 2. 已有项目的需求先核对当前行为，写清本次要改变的规则和需要回归的场景。若明确修改已有的已批准 PRD，由人类重新打开后再改。
 3. 依照项目内的 [$grill-me](../grill-me/SKILL.md) 确认会影响范围、业务行为或验收的问题。从现有资料能确认的事项直接查证。
 4. 调用 `product` 子 Agent，传入确认结果、源材料和既有行为，把结论写入精简 PRD。检查验收标准是否能从外部观察与验证。
-5. 运行 `python3 scripts/vibe.py gate <PRD-ID>`，通过后把文档交给产品负责人使用 `$prd-review <PRD-ID>`。获批后可用 `$write-trd <PRD-ID>`。
+5. 运行 `python3 scripts/vibe.py gate <PRD-ID>`，通过后把文档交给产品负责人使用 `$prd-review <PRD-ID>`。涉及界面或交互时，在交付说明中提示产品可单独发起 `$write-prototype <PRD-ID>`，由产品决定是否制作或更新原型。获批后可用 `$write-trd <PRD-ID>`。
