@@ -20,12 +20,13 @@
 #   local_path      仅 sibling 拓扑需要，如 ../my-project-web；nested 拓扑下省略
 #
 # TRD 的 repos 字段填写这里的键，即仓库名。
-# 新建空仓在 TRD 的 init_repos 中以 仓库名@模板提交 登记，并补充以下配置：
-#   template_url     独立 Git 模板地址，模板提交号由 TRD 固定
+# 新建空仓在 TRD 的 init_repos 中按仓库名登记，并补充以下配置：
+#   template_url     可选，兼容固定 Git 模板流程；示例或 AI 生成工程源无需此项
 #   project_name     生成的工程名，默认使用仓库键
 #   java_package     Java 模板的目标包名，例如 com.example.demo
 #   install_command  可选，安装依赖，例如 pnpm install --frozen-lockfile
 #   build_command    新建项必填，验证构建，例如 pnpm build 或 mvn -B package
+# AI 从用户指定的 Git 示例初始化时，会在 TRD 记录实际使用的提交号。
 
 repositories:
   my-project-web:

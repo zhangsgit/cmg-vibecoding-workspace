@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import re
 import shlex
@@ -9,7 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
 
@@ -25,6 +26,7 @@ class ProjectSeed:
     config: dict[str, str]
     target: Path
     revision: str
+    source_digest: str = ""
 
     @property
     def name(self) -> str:
@@ -43,11 +45,14 @@ class ProjectSeed:
 
     def validate(self) -> None:
         """检查生成工程所需的静态配置，供 TRD 门禁复用。"""
-        for field in ("url", "template_url", "stack", "build_command"):
+        for field in ("url", "stack", "build_command"):
             if not self.config.get(field):
                 raise InitError(f"{self.key} 缺少仓库配置 {field}")
-        if self.config["template_url"] == self.config["url"]:
-            raise InitError(f"{self.key} 的模板仓库和目标仓库应使用不同地址")
+        if self.revision != "source":
+            if not self.config.get("template_url"):
+                raise InitError(f"{self.key} 缺少仓库配置 template_url")
+            if self.config["template_url"] == self.config["url"]:
+                raise InitError(f"{self.key} 的模板仓库和目标仓库应使用不同地址")
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", self.name):
             raise InitError(f"{self.key} 的 project_name 应使用小写字母、数字和短横线")
         package = self.config.get("java_package", "")
@@ -71,6 +76,11 @@ def _remote_empty(root: Path, seed: ProjectSeed) -> None:
 
 
 def _signature(seed: ProjectSeed, trd_id: str) -> bytes:
+    if seed.revision == "source":
+        digest = getattr(seed, "source_digest", "")
+        if digest:
+            return (f"Refs: {trd_id}\nInit-Repo: {seed.key}\n"
+                    f"Init-Source-SHA256: {digest}").encode()
     return f"Refs: {trd_id}\nInit-Repo: {seed.key}\nTemplate-Commit: {seed.revision}".encode()
 
 
@@ -90,6 +100,12 @@ def local_state(seed: ProjectSeed, trd_id: str) -> str:
         if len(roots) == 1:
             message = _git(path, "show", "-s", "--format=%B", roots[0].decode(), label="检查首次提交")
             if message.rstrip().endswith(_signature(seed, trd_id)):
+                return "done"
+            if seed.revision == "source" and re.search(
+                rb"Refs: " + re.escape(trd_id.encode()) + rb"\nInit-Repo: "
+                + re.escape(seed.key.encode()) + rb"\nInit-Source-SHA256: [a-f0-9]{64}$",
+                message.rstrip(),
+            ):
                 return "done"
     refs = _git(path, "for-each-ref", "--format=%(refname)", label="检查本地引用")
     staged = _git(path, "ls-files", "-z", label="检查本地暂存区")
@@ -142,14 +158,93 @@ def _render(source: Path, destination: Path, seed: ProjectSeed) -> None:
             target.chmod(0o755 if member.mode & 0o111 else 0o644)
 
 
-def _prepare(root: Path, seed: ProjectSeed, trd_id: str, workspace: Path) -> Path:
+def _local_source_files(source: Path) -> list[Path]:
+    """列出本地示例或 AI 生成目录中的普通文件，拒绝链接和特殊文件。"""
+    if source.is_symlink():
+        raise InitError(f"工程源不能是符号链接：{source}")
+    if not source.is_dir():
+        raise InitError(f"{source} 不是可用的工程源目录")
+    files = []
+    for path in sorted(source.rglob("*")):
+        relative = path.relative_to(source)
+        if ".git" in relative.parts:
+            continue
+        if path.is_symlink():
+            raise InitError(f"工程源包含符号链接：{relative}")
+        if path.is_file():
+            files.append(path)
+        elif not path.is_dir():
+            raise InitError(f"工程源包含不支持的特殊文件：{relative}")
+    return files
+
+
+def _source_digest(source: Path) -> str:
+    """为本地工程源生成稳定摘要，写入首次提交以便追溯。"""
+    digest = hashlib.sha256()
+    for path in _local_source_files(source):
+        relative = path.relative_to(source).as_posix().encode("utf-8")
+        mode = b"x" if path.stat().st_mode & 0o111 else b"-"
+        digest.update(len(relative).to_bytes(8, "big"))
+        digest.update(relative)
+        digest.update(mode)
+        content = path.read_bytes()
+        digest.update(len(content).to_bytes(8, "big"))
+        digest.update(content)
+    return digest.hexdigest()
+
+
+def _render_directory(source: Path, destination: Path, seed: ProjectSeed) -> None:
+    """从本地示例或 AI 生成的工程目录复制文件并替换工程占位符。"""
+    package = seed.config.get("java_package", "")
+    replacements = {
+        "__PROJECT_NAME__": seed.name,
+        "__JAVA_PACKAGE__": package,
+        "__JAVA_PACKAGE_PATH__": package.replace(".", "/"),
+    }
+
+    def substitute(value: str) -> str:
+        for token, replacement in replacements.items():
+            if token in value:
+                if not replacement:
+                    raise InitError(f"{seed.key} 工程源使用 {token}，请配置 java_package")
+                value = value.replace(token, replacement)
+        return value
+
+    files = _local_source_files(source)
+    if not files:
+        raise InitError(f"{seed.key} 工程源目录没有文件：{source}")
+    for file in files:
+        relative = PurePosixPath(substitute(file.relative_to(source).as_posix()))
+        if relative.is_absolute() or "\\" in str(relative) or any(
+            part == ".." or part.casefold() == ".git" for part in relative.parts
+        ):
+            raise InitError(f"{seed.key} 工程源含不支持的文件路径：{file.relative_to(source)}")
+        target = destination.joinpath(*relative.parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        content = file.read_bytes()
+        try:
+            content = substitute(content.decode("utf-8")).encode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        with target.open("xb") as stream:
+            stream.write(content)
+        target.chmod(0o755 if file.stat().st_mode & 0o111 else 0o644)
+
+
+def _prepare(root: Path, seed: ProjectSeed, trd_id: str, workspace: Path,
+             source_dir: Path | None = None) -> Path:
     source, rendered, build, work = (workspace / name for name in ("source", "rendered", "build", "work"))
-    _git(root, "clone", "-q", "--no-checkout", "--", seed.config["template_url"], str(source),
-         label=f"克隆 {seed.key} 模板")
-    if _git(source, "cat-file", "-t", seed.revision, label="检查模板版本").strip() != b"commit":
-        raise InitError(f"{seed.key} 的模板版本必须指向 Git 提交")
     rendered.mkdir()
-    _render(source, rendered, seed)
+    if seed.revision == "source":
+        if source_dir is None:
+            raise InitError(f"{seed.key} 需要通过 --source-dir 提供示例或 AI 生成的工程目录")
+        _render_directory(source_dir, rendered, seed)
+    else:
+        _git(root, "clone", "-q", "--no-checkout", "--", seed.config["template_url"], str(source),
+             label=f"克隆 {seed.key} 模板")
+        if _git(source, "cat-file", "-t", seed.revision, label="检查模板版本").strip() != b"commit":
+            raise InitError(f"{seed.key} 的模板版本必须指向 Git 提交")
+        _render(source, rendered, seed)
     shutil.copytree(rendered, build)
     for field, label in (("install_command", "安装依赖"), ("build_command", "构建验证")):
         args = seed.command_args(field)
@@ -173,8 +268,28 @@ def _prepare(root: Path, seed: ProjectSeed, trd_id: str, workspace: Path) -> Pat
     return work
 
 
-def init_projects(root: Path, seeds: list[ProjectSeed], trd_id: str, check: bool) -> None:
+def init_projects(root: Path, seeds: list[ProjectSeed], trd_id: str, check: bool,
+                  source_dirs: dict[str, Path] | None = None) -> None:
     """预检所有新建仓库，再逐个构建和发布首次本地提交。"""
+    source_dirs = source_dirs or {}
+    resolved_seeds = []
+    for seed in seeds:
+        source_dir = source_dirs.get(seed.key)
+        state = local_state(seed, trd_id)
+        if seed.revision == "source":
+            if source_dir is None and state != "done":
+                raise InitError(f"{seed.key} 尚未提供工程源，请使用 --source-dir {seed.key}=<路径>")
+            if source_dir is not None:
+                if source_dir == seed.target or source_dir in seed.target.parents or seed.target in source_dir.parents:
+                    raise InitError(f"{seed.key} 工程源与目标仓库目录重叠：{source_dir}")
+                seed = replace(seed, source_digest=_source_digest(source_dir))
+        elif source_dir is not None:
+            raise InitError(f"{seed.key} 使用 Git 模板提交，不能同时传入 --source-dir")
+        resolved_seeds.append(seed)
+    seeds = resolved_seeds
+    unknown_sources = set(source_dirs) - {seed.key for seed in seeds}
+    if unknown_sources:
+        raise InitError(f"--source-dir 指定了未登记的新仓库：{', '.join(sorted(unknown_sources))}")
     for seed in seeds:
         _git(root, "check-ref-format", "--branch", seed.branch, label=f"检查 {seed.key} 分支名")
         state = local_state(seed, trd_id)
@@ -182,8 +297,11 @@ def init_projects(root: Path, seeds: list[ProjectSeed], trd_id: str, check: bool
             _remote_empty(root, seed)
         if check:
             detail = "已初始化" if state == "done" else "可初始化"
+            source_label = ((f"工程源 SHA-256 {seed.source_digest}" if seed.source_digest else "原工程源")
+                            if seed.revision == "source"
+                            else f"模板提交 {seed.revision}")
             print(f"{seed.key}：{detail}，工程 {seed.name}，技术栈 {seed.config['stack']}，"
-                  f"分支 {seed.branch}，模板提交 {seed.revision}，目录 {seed.target}")
+                  f"分支 {seed.branch}，{source_label}，目录 {seed.target}")
             if state != "done":
                 if command := seed.config.get("install_command"):
                     print(f"  安装命令 {command}")
@@ -201,7 +319,7 @@ def init_projects(root: Path, seeds: list[ProjectSeed], trd_id: str, check: bool
             target.parent.mkdir(parents=True, exist_ok=True)
             # 构建失败只清理临时工程。真正的目标仓库在构建和本地提交都成功后才更新。
             with tempfile.TemporaryDirectory(prefix=".vibe-init-", dir=target.parent) as temp:
-                work = _prepare(root, seed, trd_id, Path(temp))
+                work = _prepare(root, seed, trd_id, Path(temp), source_dirs.get(seed.key))
                 _remote_empty(root, seed)
                 state = local_state(seed, trd_id)
                 if state == "missing":

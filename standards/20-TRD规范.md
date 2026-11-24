@@ -13,12 +13,12 @@
 
 ## 工程初始化
 
-同一 TRD 可同时登记迭代仓库和新建空仓。`repos` 列出全部目标，`init_repos` 只列新建仓库，写成 `[demo-web@<40 位模板提交>, demo-server@<40 位模板提交>]`。这里只接受已登记的独立 Git 仓库。`init_repos` 缺省或为空时，沿用迭代流程。
+同一 TRD 可同时登记迭代仓库和新建空仓。`repos` 列出全部目标，`init_repos` 列出新建仓库键，例如 `[demo-web, demo-server]`。旧格式 `仓库名@<40 位模板提交>` 仍兼容固定 Git 模板流程。这里只接受已登记的独立 Git 仓库。`init_repos` 缺省或为空时，沿用迭代流程。
 
-- 新建项在 TRD 正文记录工程名、技术栈版本、模板来源与提交、默认分支、安装和构建命令，并把仓库配置填入 `config/repositories.yaml`。迭代项引用现有代码与仓库规则。
-- 新建项须配置目标 `url`、模板 `template_url`、`stack` 和 `build_command`。`project_name` 缺省为仓库键，`default_branch` 缺省为 `main`。需要预装依赖时配置 `install_command`。命令按参数执行，可用 `pnpm install --frozen-lockfile`、`pnpm build` 或 `mvn -B package`。复合操作放入已评审的模板脚本。
-- 模板发布到独立 Git 仓库，由 TRD 固定到完整提交号。模板文件名与 UTF-8 正文可使用 `__PROJECT_NAME__`。Java 模板可用 `__JAVA_PACKAGE__` 表示包名、`__JAVA_PACKAGE_PATH__` 表示包目录，并在业务仓库配置填写 `java_package`。把依赖锁文件、构建入口及仓库的 `AGENTS.md` 随模板提交。实际环境凭证通过本地配置或环境变量注入。
-- TRD 获批后运行 `$init-project <TRD-ID>`。它检查远程是否为空，在临时目录验证构建，再生成首次本地提交。业务任务由 `$implement` 实施。迭代仓库沿用 `$repo-sync` 和 `$implement`。
+- 新建项在 TRD 正文记录工程名、技术栈版本、来源、默认分支、安装和构建命令，并把仓库配置填入 `config/repositories.yaml`。示例工程只使用用户明确指定的来源；Git 来源记录实际使用的提交号。没有示例时，TRD 记录经用户确认的 AI 设计方案。迭代项引用现有代码与仓库规则。
+- 新建项须配置目标 `url`、`stack` 和 `build_command`。直接从用户指定的示例或 AI 生成的本地工程源初始化时，不要求 `template_url`；兼容旧 Git 模板流程时，`template_url` 必须与目标仓库不同，TRD 的 `init_repos` 固定完整模板提交号。`project_name` 缺省为仓库键，`default_branch` 缺省为 `main`。需要预装依赖时配置 `install_command`。命令按参数执行，可用 `pnpm install --frozen-lockfile`、`pnpm build` 或 `mvn -B package`。复合操作放入受信任的脚本。
+- 模板文件名与 UTF-8 正文可使用 `__PROJECT_NAME__`。Java 工程源可用 `__JAVA_PACKAGE__` 表示包名、`__JAVA_PACKAGE_PATH__` 表示包目录，并在业务仓库配置填写 `java_package`。实际环境凭证通过本地配置或环境变量注入。
+- 技术方案确认后，先更新仓库配置并展示变更，等用户确认后再继续 TRD。TRD 获批后运行 `$init-project <TRD-ID>`，为每个新仓库提供本地工程源目录。初始化器拒绝非空远端，在临时目录执行安装与构建，成功后才生成首次本地提交。业务任务由 `$implement` 实施。迭代仓库沿用 `$repo-sync` 和 `$implement`。
 
 ## 检查清单
 

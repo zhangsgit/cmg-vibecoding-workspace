@@ -1124,7 +1124,7 @@ def init_seeds(root: Path, doc: Doc) -> list[ProjectSeed]:
     """解析 TRD 明确选中的空仓及其模板提交；其余仓库沿用迭代流程。"""
     selections = doc.meta.get("init_repos", [])
     if not isinstance(selections, list):
-        raise VibeError("TRD 的 init_repos 必须是列表，例如 [demo-web@<40 位模板提交>]")
+        raise VibeError("TRD 的 init_repos 必须是仓库名列表；兼容旧格式 仓库名@40位模板提交")
     if not selections:
         return []
     from vibe_init_project import InitError, ProjectSeed
@@ -1134,9 +1134,11 @@ def init_seeds(root: Path, doc: Doc) -> list[ProjectSeed]:
     chosen = set()
     seeds = []
     for item in selections:
-        key, _, revision = item.partition("@")
-        if not SHA_RE.fullmatch(revision):
-            raise VibeError(f"init_repos 的 {item} 应为 仓库名@40位模板提交")
+        key, separator, revision = item.partition("@")
+        if not separator:
+            revision = "source"
+        elif revision != "source" and not SHA_RE.fullmatch(revision):
+            raise VibeError(f"init_repos 的 {item} 应为 仓库名、仓库名@source 或旧格式 仓库名@40位模板提交")
         if key not in as_list(doc.meta.get("repos")) or key not in targets:
             raise VibeError(f"init_repos 的 {key} 必须是 repos 中已登记的独立仓库")
         if key in chosen:
@@ -1388,6 +1390,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("init-project", help="按已批准的 TRD 初始化独立业务空仓")
     p.add_argument("trd_id")
     p.add_argument("--check", action="store_true", help="检查配置、目标仓库及分支，不创建工程")
+    p.add_argument("--source-dir", action="append", default=[], metavar="仓库名=路径",
+                   help="提供本地示例或 AI 生成工程目录；每个新建仓库可指定一次")
     p = sub.add_parser("trace", help="生成需求追踪矩阵")
     p.add_argument("--write", action="store_true", help="写入 docs/traceability.md")
     p = sub.add_parser("status", help="项目状态")
@@ -1458,12 +1462,23 @@ def main(argv=None) -> int:
                 raise VibeError("TRD 门禁未通过：\n  - " + "\n  - ".join(fails))
             seeds = init_seeds(root, doc)
             if not seeds:
+                if args.source_dir:
+                    raise VibeError("TRD 未指定新建仓库，不能使用 --source-dir")
                 print(f"{doc.id} 未指定新建仓库，可按迭代流程继续")
             else:
                 from vibe_init_project import InitError, init_projects
 
                 try:
-                    init_projects(root, seeds, doc.id, args.check)
+                    source_dirs = {}
+                    for entry in args.source_dir:
+                        key, separator, path = entry.partition("=")
+                        if not separator or not key or not path:
+                            raise VibeError(f"--source-dir 格式应为 仓库名=路径：{entry}")
+                        if key in source_dirs:
+                            raise VibeError(f"--source-dir 重复指定仓库：{key}")
+                        source_path = Path(path)
+                        source_dirs[key] = (root / source_path).resolve() if not source_path.is_absolute() else source_path.resolve()
+                    init_projects(root, seeds, doc.id, args.check, source_dirs)
                 except (InitError, OSError) as e:
                     raise VibeError(str(e)) from e
         elif args.cmd == "tickets":
