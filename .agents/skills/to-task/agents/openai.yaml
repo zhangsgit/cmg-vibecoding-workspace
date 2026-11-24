@@ -1,0 +1,6 @@
+# 由 scripts/codex_sync.py 从 .claude/skills/to-task/agents/openai.yaml 生成，请勿手改
+interface:
+  display_name: "To Task"
+  short_description: "Split an approved TRD into verifiable tasks"
+policy:
+  allow_implicit_invocation: false
