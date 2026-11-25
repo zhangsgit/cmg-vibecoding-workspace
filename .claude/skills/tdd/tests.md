@@ -1,77 +1,100 @@
-# Good and Bad Tests
+# 好测试与坏测试
 
-## Good Tests
+## 好测试
 
-**Integration-style**: Test through real interfaces, not mocks of internal parts.
+**通过真实接口验证**：从公开入口调用，断言调用方关心的结果，
+不替身内部实现。
 
-```typescript
-// GOOD: Tests observable behavior
-test("user can checkout with valid cart", async () => {
-  const cart = createCart();
-  cart.add(product);
-  const result = await checkout(cart, paymentMethod);
-  expect(result.status).toBe("confirmed");
-});
+```java
+// 好：断言可观察的业务结果
+@Test
+@DisplayName("有效购物车可以完成结算")
+void checkout_withValidCart_returnsConfirmed() {
+    Cart cart = Cart.create();
+    cart.add(product);
+
+    CheckoutResult result = checkoutService.checkout(cart, paymentMethod);
+
+    assertThat(result.status()).isEqualTo(OrderStatus.CONFIRMED);
+}
 ```
 
-Characteristics:
+特征：
 
-- Tests behavior users/callers care about
-- Uses public API only
-- Survives internal refactors
-- Describes WHAT, not HOW
-- One logical assertion per test
+- 验证业务行为或调用方关心的结果
+- 只使用公开 API
+- 内部重构后仍然成立
+- 描述 WHAT（做什么），不描述 HOW（怎么做）
+- 每个测试只针对一个逻辑断言
 
-## Bad Tests
+## 坏测试
 
-**Implementation-detail tests**: Coupled to internal structure.
+**实现细节测试**：耦合内部结构，行为没变也会随重构失败。
 
-```typescript
-// BAD: Tests implementation details
-test("checkout calls paymentService.process", async () => {
-  const mockPayment = jest.mock(paymentService);
-  await checkout(cart, payment);
-  expect(mockPayment.process).toHaveBeenCalledWith(cart.total);
-});
+```java
+// 坏：断言内部协作对象的调用
+@Test
+void checkout_callsPaymentService() {
+    checkoutService.checkout(cart, paymentMethod);
+
+    verify(paymentService).process(cart.total());
+    verify(paymentService, times(1)).process(any());
+}
 ```
 
-Red flags:
+危险信号：
 
-- Mocking internal collaborators
-- Testing private methods
-- Asserting on call counts/order
-- Test breaks when refactoring without behavior change
-- Test name describes HOW not WHAT
-- Verifying through external means instead of interface
+- 替身内部协作对象
+- 测试私有方法
+- 断言调用次数或调用顺序
+- 行为不变的重构导致测试失败
+- 测试名描述 HOW 而不是 WHAT
+- 绕过接口，从外部手段验证
 
-```typescript
-// BAD: Bypasses interface to verify
-test("createUser saves to database", async () => {
-  await createUser({ name: "Alice" });
-  const row = await db.query("SELECT * FROM users WHERE name = ?", ["Alice"]);
-  expect(row).toBeDefined();
-});
+```java
+// 坏：绕过接口直接查库断言
+@Test
+void createUser_savesToDatabase() {
+    userService.createUser(new CreateUserCommand("Alice"));
 
-// GOOD: Verifies through interface
-test("createUser makes user retrievable", async () => {
-  const user = await createUser({ name: "Alice" });
-  const retrieved = await getUser(user.id);
-  expect(retrieved.name).toBe("Alice");
-});
+    Map<String, Object> row = jdbcTemplate.queryForMap(
+            "SELECT * FROM users WHERE name = ?", "Alice");
+    assertThat(row).isNotEmpty();
+}
+
+// 好：通过接口验证最终结果
+@Test
+void createUser_makesUserRetrievable() {
+    User user = userService.createUser(new CreateUserCommand("Alice"));
+
+    User retrieved = userService.getUser(user.id());
+
+    assertThat(retrieved.name()).isEqualTo("Alice");
+}
 ```
 
-**Tautological tests**: Expected value restates the implementation, so the test passes by construction.
+需要确认数据库最终状态时（事务、批量写、约束冲突等），
+走真实数据库集成测试并从 Service 入口断言，
+不要用 Mock 内部调用替代。
 
-```typescript
-// BAD: Expected value is recomputed the way the code computes it
-test("calculateTotal sums line items", () => {
-  const items = [{ price: 10 }, { price: 5 }];
-  const expected = items.reduce((sum, i) => sum + i.price, 0);
-  expect(calculateTotal(items)).toBe(expected);
-});
+**同义反复测试**：期望值按实现的方式重新算一遍，
+测试按构造必然通过。
 
-// GOOD: Expected value is an independent, known literal
-test("calculateTotal sums line items", () => {
-  expect(calculateTotal([{ price: 10 }, { price: 5 }])).toBe(15);
-});
+```java
+// 坏：期望值用与实现相同的逻辑重算
+@Test
+void calculateTotal_sumsLineItems() {
+    List<Item> items = List.of(new Item(10), new Item(5));
+    int expected = items.stream().mapToInt(Item::price).sum();
+
+    assertThat(orderCalculator.calculateTotal(items)).isEqualTo(expected);
+}
+
+// 好：期望值是独立的已知字面量
+@Test
+void calculateTotal_sumsLineItems() {
+    List<Item> items = List.of(new Item(10), new Item(5));
+
+    assertThat(orderCalculator.calculateTotal(items)).isEqualTo(15);
+}
 ```

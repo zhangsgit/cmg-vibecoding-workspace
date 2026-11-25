@@ -1,60 +1,79 @@
 <!-- 由 scripts/codex_sync.py 从 .claude/skills/tdd/mocking.md 生成，请勿手改 -->
-# When to Mock
+# 何时使用替身
 
-Mock at **system boundaries** only:
+只在**系统边界**使用替身：
 
-- External APIs (payment, email, etc.)
-- Databases (sometimes - prefer test DB)
-- Time/randomness
-- File system (sometimes)
+- 外部 API（支付、短信、邮件等）
+- 数据库（集成测试优先真实测试库；单元测试中用 Mock 隔离）
+- 时间与随机（注入 `Clock`、`Random`）
+- 文件系统（视情况）
 
-Don't mock:
+不要替身：
 
-- Your own classes/modules
-- Internal collaborators
-- Anything you control
+- 自己的类或模块
+- 内部协作对象
+- 任何你能控制的实现
 
-## Designing for Mockability
+## 设计便于替换的接口
 
-At system boundaries, design interfaces that are easy to mock:
+在系统边界上，设计容易替换和替身的接口：
 
-**1. Use dependency injection**
+**1. 依赖注入**
 
-Pass external dependencies in rather than creating them internally:
+由外部传入依赖，而不是在内部创建：
 
-```typescript
-// Easy to mock
-function processPayment(order, paymentClient) {
-  return paymentClient.charge(order.total);
+```java
+// 容易替身
+public class PaymentProcessor {
+    private final PaymentClient paymentClient;
+
+    public PaymentProcessor(PaymentClient paymentClient) {
+        this.paymentClient = paymentClient;
+    }
+
+    public PaymentResult process(Order order) {
+        return paymentClient.charge(order.total());
+    }
 }
 
-// Hard to mock
-function processPayment(order) {
-  const client = new StripeClient(process.env.STRIPE_KEY);
-  return client.charge(order.total);
+// 难以替身
+public class PaymentProcessor {
+    public PaymentResult process(Order order) {
+        StripeClient client = new StripeClient(System.getenv("STRIPE_KEY"));
+        return client.charge(order.total());
+    }
 }
 ```
 
-**2. Prefer SDK-style interfaces over generic fetchers**
+时间、随机等易变依赖同样通过构造器注入（如 `Clock`），
+测试中传入固定值，不在业务代码里直接调用 `LocalDateTime.now()`
+或 `Math.random()`。
 
-Create specific functions for each external operation instead of one generic function with conditional logic:
+**2. 优先按操作拆分窄接口，而不是一个通用客户端**
 
-```typescript
-// GOOD: Each function is independently mockable
-const api = {
-  getUser: (id) => fetch(`/users/${id}`),
-  getOrders: (userId) => fetch(`/users/${userId}/orders`),
-  createOrder: (data) => fetch('/orders', { method: 'POST', body: data }),
-};
+为每个外部操作定义具体方法，避免在一个通用方法里做条件分支：
 
-// BAD: Mocking requires conditional logic inside the mock
-const api = {
-  fetch: (endpoint, options) => fetch(endpoint, options),
-};
+```java
+// 好：每个方法可独立替身
+public interface UserApi {
+    User getUser(String id);
+    List<Order> getOrders(String userId);
+    Order createOrder(CreateOrderRequest request);
+}
+
+// 坏：替身时需要在 Mock 里写条件分支
+public interface Api {
+    <T> T call(String endpoint, Object request, Class<T> responseType);
+}
 ```
 
-The SDK approach means:
-- Each mock returns one specific shape
-- No conditional logic in test setup
-- Easier to see which endpoints a test exercises
-- Type safety per endpoint
+按操作拆分的接口意味着：
+
+- 每个替身只返回一种确定的形状
+- 测试准备阶段没有条件逻辑
+- 一眼能看出测试覆盖了哪些操作
+- 每个操作都有独立类型
+
+数据库集成测试不使用替身，直接用真实数据库
+（如 Testcontainers + MySQL）；单元测试通过 Mockito
+隔离数据库、Redis、Kafka 和第三方服务。
