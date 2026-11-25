@@ -9,6 +9,17 @@ argument-hint: <TASK-ID 或 TRD-ID>
 
 输入：$ARGUMENTS
 
+## 命令执行目录
+
+- 框架命令 `python3 scripts/vibe.py ...` 在项目工作区根目录执行。
+- 业务仓库的构建、测试、检查和 Git 命令，在对应业务仓库或其指定模块目录执行。根据 `config/repositories.yaml`、任务和实际构建文件确定目录；工作区根目录本身是目标构建入口时，可以在根目录执行。
+- 每次调用命令工具都显式指定工作目录，使用绝对路径；工具提供 `workdir` 参数时使用该参数，不依赖前一次命令中的 `cd`。工具不支持工作目录参数时，使用 `cd "<目标目录>" && <命令>`。
+- 首次验证某个仓库或切换仓库时，核对 `pwd`、Git 根目录及构建入口，如 `pom.xml`、`package.json`。目录不匹配时先纠正，再运行命令。
+- 分派开发或评审子 Agent 时，明确传入目标仓库的绝对路径和验证目录。
+- 记录验证结果时，同时记录执行目录、完整命令和实际结果。
+
+## 执行步骤
+
 1. 用户启动时采用当前的任务清单。指定 TRD 时运行 `python3 scripts/vibe.py tickets <TRD-ID>`，优先恢复可继续的 `Doing`，再按文档顺序执行依赖已完成的 `Todo`。每项处理后刷新清单。指定 TASK 时只处理该项。开工前运行 `python3 scripts/vibe.py gate <TASK-ID> --ready`，读取对应任务、PRD、TRD 和目标仓库规则。新建仓库等 `/init-project` 完成首次提交后再实施；能独立开工的其他项可继续。
 2. 核对目标仓库的当前开发分支、HEAD 和工作区，隔离无关改动。新开工时运行 `python3 scripts/vibe.py task-update <TASK-ID> --status Doing --result "<各仓库开工分支与 HEAD>"`。恢复 `Doing` 时核对并保留已有记录，继续未完成的仓库。若上次提交后尚未登记，只复用父提交和树都匹配已审记录的实际提交。
 3. 按仓库和设计项调用负责的开发子 Agent，用本地 [/tdd](../tdd/SKILL.md) 对确认过的行为测试先行，运行任务相关单测和必要检查。仅暂存本项业务变更。任务进度文档 `tasks/<TRD-ID>-tasks.md` 和无关改动留在暂存区之外，目标仓库为 hub 时也一样。用本地 [/code-review](../code-review/SKILL.md) 评审待提交 diff，按项目要求处理安全评审。修复后重新验证并复审。
