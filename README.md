@@ -16,11 +16,20 @@ Claude Code 与 Codex 共用同一套规范、Agent 和 Skills。Claude Code 用
 
 ## 2. 开始前准备
 
-- Python 3（脚本零依赖）和 Git；
+- Python 3.9+ 和 Git。脚本只用 Python 标准库；
 - Claude Code 或 Codex；
 - 框架源地址和一个已发布版本标签（如 `v1.1.0`）；
 - 产品负责人、技术负责人的姓名或 Git 账号，可同一人担任；
 - 要接入的已有业务仓库克隆地址（可选，后续补登记）。
+
+### Mac 上第一次使用
+
+1. 在 Codex 或 Claude Code 里打开框架目录。电脑没有 Git 时，可以先在浏览器下载团队指定的框架版本 ZIP，解压后打开。
+2. 在 Codex 里输入 `$init-workspace <需求描述>`，在 Claude Code 里输入 `/init-workspace <需求描述>`。初始化会先检查 Python 和 Git。缺工具时，AI 会说明怎么装，等你确认后再协助安装。系统弹出安装窗口时，按提示操作，装完回原聊天说「装好了」。
+3. 检查通过后，AI 会继续创建工作区。按提示补齐项目名称、产品负责人和技术负责人。若用 ZIP 打开框架，准备好框架仓库地址和对应的发布标签。
+4. 在 Codex 或 Claude Code 里打开新建的 `<英文标识>-hub`，就可以开始写 PRD。加入已有项目时，直接打开团队给的 hub。
+
+只想检查一台 Mac 时，在 Codex 输入 `$macos-environment`，在 Claude Code 输入 `/macos-environment`。也可以在框架或工作区根目录运行只读检查 `/bin/sh scripts/check_macos_environment.sh all`。详见 [Mac 环境检查与安装](standards/README.md#mac-环境检查与安装)。
 
 ## 3. 一次需求的完整流程
 

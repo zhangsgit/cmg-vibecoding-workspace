@@ -53,6 +53,27 @@ VibeCoding 的默认流程为 PRD → TRD → 任务编排 → 代码生成。PR
 
 Codex 中把 `/` 替换为美元符号。历史文档可继续读取和校验。
 
+## Mac 环境检查与安装
+
+在框架目录或项目工作区根目录执行。已有 Git 和可用的 Python 3.9+ 时，直接复用。
+
+| 场景 | 检查 |
+|---|---|
+| 会话启动时读取项目状态 | 检查 Python |
+| 初始化工作区、初始化业务仓库或同步仓库 | 检查 Python 和 Git |
+| 想单独确认当前 Mac 的环境 | Codex 用 `$macos-environment`，Claude Code 用 `/macos-environment` |
+
+也可以在终端做只读检查。脚本本身用系统 Shell 运行，缺 Python 或 Git 时也能报告。
+
+```sh
+/bin/sh scripts/check_macos_environment.sh all     # 检查 Python 和 Git
+/bin/sh scripts/check_macos_environment.sh python  # 仅检查 Python
+```
+
+- 缺 Git 时，AI 在取得同意后打开 Apple 的命令行工具安装窗口。按窗口提示完成后回到原聊天。安装包可能一并提供可用的 Python，AI 会重新检查。
+- 仍缺 Python 时，AI 可在已有 Homebrew 的电脑上经确认安装 Python。没有 Homebrew 时，按引导使用 [Python 官网的 macOS 安装包](https://www.python.org/downloads/macos/)。
+- 检查通过后继续原操作。如果首次提交提示缺少 Git 身份，按提示配置后重试。正式门禁和审批登记须由可运行框架脚本的环境完成。
+
 ## 引入到新项目
 
 控制面仓库（建议命名 `<project>-hub`）有两种落地方式：

@@ -24,6 +24,8 @@
 ## 工作规则
 
 - 会话开始运行 `python3 scripts/vibe.py status --brief`。开始工作前读 `docs/project/overview.md` 和当前阶段的规范，查代码前读目标仓库的 `AGENTS.md`。
+- 在 macOS 上，会话状态检查前先运行 `/bin/sh scripts/check_macos_environment.sh python`。初始化工作区、初始化业务仓库和同步仓库由对应 Skill 使用 `all` 检查 Python 和 Git。检查通过后再执行相应的框架命令。
+- 环境检查失败时，按 [macOS 环境 Skill](.claude/skills/macos-environment/SKILL.md) 说明缺少的工具。确实需要安装时，先取得用户同意。安装后在运行框架命令的 Shell 里重新检查。门禁和审批登记仍须由框架脚本实际验证。
 - 业务规则由人类确认，代码事实从实际仓库核对。遇到会影响交付的未决问题，确认后写入对应文档的草稿；已批准文档先由人类 reopen。
 - `vibe.py gate <ID>` 检查文档能否送审，`vibe.py gate <ID> --ready` 检查能否进入下一阶段。审批决定由人类做出；终端审批和 reopen 由人类执行，评审技能只登记人类已确认的批准。Agent 不改已批准正文、审批状态或审批人字段。
 - 遇到需求、设计或代码冲突时，停止受影响的工作，明确冲突位置和影响。只改当前范围内的文件。

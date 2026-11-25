@@ -1,7 +1,7 @@
 # framework.yaml：框架清单（框架源仓库维护，随版本发布）
 # 声明哪些文件由框架分发、升级时如何处理；未列出的路径均属项目层，升级永不触碰。
 # 不分发（只存在于框架源仓库）：examples/、media/、docs/superpowers/、根目录草稿文件
-version: 1.1.0
+version: 1.2.0
 owned:            # 框架拥有：升级时覆盖 / 合并
   - standards/**
   - templates/**

@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### 新增
+
+- `macos-environment` Skill 在初始化和仓库同步前检查 Python 与 Git，取得确认后协助安装缺少的工具。macOS 会话状态检查先验证 Python。框架首页、新工作区首页与框架使用说明均提供 Mac 上手指引。
+
 ### 变更
 
 - 默认流程为 `write-prd`、`write-trd`、`to-task`、`implement`。任务确认后写入 `tasks/<TRD-ID>-tasks.md`，开发按依赖执行。

@@ -6,6 +6,12 @@
 
 <!-- 一两句话：产品定位、目标用户。详细背景见 docs/project/overview.md -->
 
+## Mac 上第一次使用
+
+在 Codex 或 Claude Code 里打开这个项目文件夹。Codex 可以输入 `$macos-environment`，Claude Code 可以输入 `/macos-environment`，先检查 Python 和 Git。缺工具时，AI 会等你确认后协助安装。装完回原聊天说「装好了」，AI 会重新检查。
+
+产品负责人可以直接说「帮我写一份 PRD」。需要正式批准时，等门禁通过，核对 PRD 编号和版本，再在评审聊天里明确回复批准。详见 [Mac 环境检查与安装](standards/README.md#mac-环境检查与安装)。
+
 ## 业务仓库
 
 业务仓库清单登记在 `config/repositories.yaml`（键即仓库名），克隆到 `repos/<仓库名>/`，各自独立提交：
