@@ -24,16 +24,30 @@ Claude Code 与 Codex 共用同一套规范、Agent 和 Skills。Claude Code 用
 
 ### Mac 上第一次使用
 
-1. 在 Codex 或 Claude Code 里打开框架目录。电脑没有 Git 时，可以先在浏览器下载团队指定的框架版本 ZIP，解压后打开。
-2. 在 Codex 里输入 `$init-workspace <需求描述>`，在 Claude Code 里输入 `/init-workspace <需求描述>`。初始化会先检查 Python 和 Git。缺工具时，AI 会说明怎么装，等你确认后再协助安装。系统弹出安装窗口时，按提示操作，装完回原聊天说「装好了」。
-3. 检查通过后，AI 会继续创建工作区。按提示补齐项目名称、产品负责人和技术负责人。若用 ZIP 打开框架，准备好框架仓库地址和对应的发布标签。
-4. 在 Codex 或 Claude Code 里打开新建的 `<英文标识>-hub`，就可以开始写 PRD。加入已有项目时，直接打开团队给的 hub。
+1. 首次使用时，通过下方 `npx skills add` 命令安装用户级 `init-workspace`。安装命令需要 Node.js 22.20+ 和可用的 Git；安装后初始化项目还需要 Python 3.9+。
+2. 为新项目准备空目录，在 Codex 中打开该目录，输入 `$init-workspace <需求描述>`。无需先 clone 或打开框架仓库。
+3. 按提示确认名称、简介、两位负责人和当前目录。入口检查 Python 与 Git，自动缓存确定的框架发布版本，在当前目录创建工作区并完成首次本地提交。
+4. 在当前项目继续 `$write-prd`。新工作区自带后续研发 Skills，初始化入口只安装在用户级目录。加入已有项目时，直接打开团队提供的 hub。
+
+发布 `v1.3.0` 标签后，执行以下命令安装到用户级目录，供 Codex 使用：
+
+```sh
+npx skills add \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v1.3.0/.agents/skills/init-workspace \
+  -g -a codex
+```
+
+`-g` 表示用户级安装，`-a codex` 指定 Codex。安装工具会一并安装 `SKILL.md` 和随附启动脚本。已有同名 Skill 时，先核对来源并备份自行修改的内容，再确认安装。未发现 Skill 时重新打开聊天，必要时重启 Codex。私有仓库使用已配置的 Git 认证。
+
+维护者本地验证安装时，也可把远程地址换成本仓库的 `.agents/skills/init-workspace` 绝对路径。Claude Code 使用 `.claude/skills/init-workspace` 源目录及 `-a claude-code`。命令和参数详见 [Skills CLI 安装说明](https://github.com/vercel-labs/skills/blob/main/docs/commands.md#skills-add)。
+
+入口自带框架源地址与固定版本，不依赖本地框架目录。维护者发布时须核对启动脚本的默认版本与 `framework.yaml` 一致，再发布对应标签。本地安装尚未发布的入口，也需要对应框架发布标签才能按默认配置初始化，不使用 HEAD 替代。
 
 只想检查一台 Mac 时，在 Codex 输入 `$macos-environment`，在 Claude Code 输入 `/macos-environment`。也可以在框架或工作区根目录运行只读检查 `/bin/sh scripts/check_macos_environment.sh all`。详见 [Mac 环境检查与安装](standards/README.md#mac-环境检查与安装)。
 
 ## 3. 一次需求的完整流程
 
-本仓库也可以直接作为起点：在仓库根目录启动 AI，执行 `/init-workspace`。
+用户级入口可在空目录直接调用；本仓库中的入口仍可用于指定其他目标目录。
 
 ### 3.1 初始化业务主工作区
 
@@ -41,7 +55,7 @@ Claude Code 与 Codex 共用同一套规范、Agent 和 Skills。Claude Code 用
 /init-workspace 参与者在网页填写姓名和邮箱报名，管理员在后台审核，系统通过邮件通知报名结果
 ```
 
-技能会提炼项目名称和英文标识，确认两位负责人和目标路径（默认在当前目录同级创建 `<英文标识>-hub`），然后用固定框架版本创建工作区，并完成首次本地提交。进入技能输出的工作区，在那里启动 AI 工具；后续步骤都在主工作区进行。
+技能会提炼项目名称和英文标识，确认两位负责人和目标路径。空目录默认原地初始化；已有框架或项目目录则建议在同级创建 `<英文标识>-hub`。使用固定发布版本生成工作区并完成首次本地提交，原地初始化后可在当前项目继续。指定其他目录时需在 AI 工具中打开目标目录。
 
 工作区自带同样的 Skills 和 `scripts/`。建议尽早补齐：
 

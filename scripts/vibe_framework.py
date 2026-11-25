@@ -94,8 +94,12 @@ PROJECT_EXCEPTIONS = ("repos/README.md",)
 
 
 def classify(m: Manifest, path: str) -> str:
-    """返回 owned / managed / seed / project。
+    """返回 owned / managed / seed / project / source。source 只属于框架源，不分发。
     优先级：managed > seed > 项目层固定路径（PROJECT_PATTERNS，repos/README.md 除外）> owned > project。"""
+    # 初始化入口只在框架源与用户级安装包中维护，项目内只分发研发 Skills。
+    if any(path.startswith(prefix) for prefix in (
+            ".claude/skills/init-workspace/", ".agents/skills/init-workspace/")):
+        return "source"
     if any(match(p, path) for p in m.managed_blocks):
         return "managed"
     if path in m.seed:

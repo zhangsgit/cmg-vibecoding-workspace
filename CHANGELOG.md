@@ -4,11 +4,13 @@
 版本号遵循语义化版本：补丁版本修正错误、不改变流程；次版本新增规范 / Skill / 命令且向下兼容；主版本包含不兼容变化，必须写明迁移步骤。
 每个版本分「新增 / 变更 / 修复 / 需人工迁移」四节，没有内容的小节可省略。
 
-## 未发布
+## [1.3.0] - 未发布
 
 ### 新增
 
 - `macos-environment` Skill 在初始化和仓库同步前检查 Python 与 Git，取得确认后协助安装缺少的工具。macOS 会话状态检查先验证 Python。框架首页、新工作区首页与框架使用说明均提供 Mac 上手指引。
+- `init-workspace` 可通过 `npx skills add` 安装为独立用户级 Skill，附带环境检查与固定版本启动脚本，支持在当前空目录初始化，缓存按框架源与版本隔离并可离线复用。
+- 安装说明统一使用 `npx skills add <固定版本的 Skill 目录> -g -a codex`，包含本地源安装及 Claude Code 入口说明。
 
 ### 变更
 
@@ -18,12 +20,16 @@
 - `vibe.py tickets` 检查任务覆盖与依赖，`gate TASK-xxx --ready` 检查单卡是否可开工。Codex 同步包含 Skill 的引用资料和调用设置。
 - 清理立项、独立 UI 设计、ADR、QA、发布运维和复盘的框架文件。旧文档仍可校验和追踪，对应类型停止新建。
 - `.gitignore` 受管区块补充常用忽略项：`.idea/`、`.vscode/`、`*.log`、`Thumbs.db`、`/.pnpm-store/`、`node_modules/`。
+- 工作区初始化保留目标目录本身，先在临时目录生成、校验和提交，再以独占创建方式放入文件；普通异常清理本次创建项。
+- Codex 同步包含 Skill 随附的 Python 启动脚本。初始化入口只作为用户级 Skill 安装，项目工作区保留后续研发 Skills。
 
 ### 需人工迁移
 
 - 已有任务清单需在升级后手动从 `tasks/<TRD-ID>.md` 改名为 `tasks/<TRD-ID>-tasks.md`。
 - 历史 PRD、TRD 等文档仍按原格式校验。已有需求接入新入口时，先确保 TRD 有 `repos` 并已批准，再用 `to-task` 编排任务。修改已批准的旧 TRD 前由人类重新打开。
 - 各项目自己的 `config/project.yaml` 和 `config/repositories.yaml` 由项目维护。新流程使用 PRD、TRD 两次文档审批。
+- 远程安装与默认初始化前须发布对应 `v1.3.0` 标签；未发布时不得使用 HEAD 替代。使用 `npx skills add` 安装到用户级目录，已有同名入口需先核对来源并备份自行修改的内容。
+- 已有工作区的项目级 `init-workspace` 不自动删除。安装用户级入口后，检查并移除项目中的旧 `.agents/skills/init-workspace/` 和 `.claude/skills/init-workspace/`，避免同名入口；后续同步与升级不重新分发该入口。
 
 ## [1.1.0] - 2026-11-23
 

@@ -99,6 +99,20 @@ class CodexSyncTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             cs.convert_agent(AGENT_RO + "\n'''\n", [], "x")
 
+    def test_python_helper_is_runnable_and_removed_when_source_is_deleted(self):
+        import subprocess
+        source = self.tmp / ".claude/skills/demo-write/scripts/helper.py"
+        source.parent.mkdir()
+        source.write_text('print("独立启动")\n', encoding="utf-8")
+        target = self.tmp / ".agents/skills/demo-write/scripts/helper.py"
+        self.assertEqual(self.run_sync(), 0)
+        result = subprocess.check_output([sys.executable, str(target)], text=True)
+        self.assertEqual(result.strip(), "独立启动")
+        source.unlink()
+        self.assertEqual(self.run_sync("--check"), 1)
+        self.assertEqual(self.run_sync(), 0)
+        self.assertFalse(target.exists())
+
     def test_explicit_skill_and_companion_files_round_trip(self):
         source = self.tmp / ".claude/skills/demo-write"
         target = self.tmp / ".agents/skills/demo-write"

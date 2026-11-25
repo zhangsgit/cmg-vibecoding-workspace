@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,9 @@ from urllib.parse import urlsplit
 
 import vibe
 import vibe_framework
+
+
+INITIALIZING = ".vibe-initializing"
 
 
 class WorkspaceError(Exception):
@@ -156,6 +160,8 @@ def replace_intro(path: Path, heading: str, content: str, *, name: str | None = 
 
 def existing_workspace(target: Path, details: dict) -> dict | None:
     """区分空目录、可复用项目及必须由用户决定如何处理的目录。"""
+    if (target / INITIALIZING).exists():
+        raise WorkspaceError(f"目录中的工作区初始化未完成，请先检查内容：{target}")
     if target.is_symlink():
         raise WorkspaceError(f"目标路径是符号链接，请直接指定实际工作区路径：{target}")
     if not target.exists() or (target.is_dir() and not any(target.iterdir())):
@@ -179,17 +185,23 @@ def result(root: Path, status: str) -> dict:
             "commit": git(root, "rev-parse", "HEAD")}
 
 
-def initialize(target: Path, source: str, version: str, details: dict, repositories: dict) -> dict:
-    """先在同级临时目录建好并提交，验证成功后才放到目标路径。"""
+def initialize(target: Path, source: str, version: str, details: dict, repositories: dict,
+               prepared_source: Path | None = None) -> dict:
+    """在系统临时目录建好并提交，保留目标目录身份，失败时恢复已放入的文件。"""
     if existing := existing_workspace(target, details):
         return existing
     if not target.parent.is_dir():
         raise WorkspaceError(f"目标目录的上级不存在：{target.parent}")
-    with TemporaryDirectory(prefix=".vibe-init-", dir=target.parent) as temp:
+    with TemporaryDirectory(prefix=".vibe-init-") as temp:
         stage = Path(temp) / target.name
         stage.mkdir()
         git(stage, "init", "--quiet", "--template=", "--initial-branch=main")
-        vibe_framework.init(stage, source, version)
+        vibe_framework.init(stage, prepared_source.as_uri() if prepared_source else source, version)
+        if prepared_source:
+            # 使用本地固定版本缓存启动，锁定文件仍记录真实框架源，便于后续升级。
+            lock = vibe_framework.read_lock(stage)
+            vibe_framework.write_lock(stage, source, version, lock["commit"])
+            git(stage / vibe_framework.CACHE_DIR, "remote", "set-url", "origin", source)
         fill_project(stage, details, repositories)
         if issues := vibe.lint(stage):
             raise WorkspaceError("工作区 lint 未通过：\n" + "\n".join(issues))
@@ -198,17 +210,68 @@ def initialize(target: Path, source: str, version: str, details: dict, repositor
         git(stage, "add", "--all")
         git(stage, "commit", "--quiet", "-m", "chore: 初始化项目工作区")
         created = result(stage, "created")
-        # 同一文件系统内改名。期间目标变为非空目录时，系统拒绝覆盖。
+        # 发布前再次检查，复制时对每个路径独占创建，拒绝覆盖并发写入。
         if existing := existing_workspace(target, details):
             return existing
-        stage.rename(target)
+        install_stage(stage, target)
         return {**created, "path": str(target)}
+
+
+def install_stage(stage: Path, target: Path) -> None:
+    """以独占创建方式复制内容，避免覆盖并发写入；普通异常时仅清理本次创建项。"""
+    created: list[Path] = []
+    made_target = not target.exists()
+    marker = target / INITIALIZING
+    marked = False
+    try:
+        if made_target:
+            target.mkdir()
+        if target.is_symlink() or not target.is_dir() or any(target.iterdir()):
+            raise WorkspaceError(f"目标目录在初始化期间发生变化：{target}")
+        # 中断时保留标记，防止 HEAD 已复制但工作区尚不完整就被复用。
+        with marker.open("x") as stream:
+            stream.write("初始化进行中；若进程已退出，请先检查目录完整性再处理。\n")
+        marked = True
+        for source in sorted(stage.rglob("*")):
+            destination = target / source.relative_to(stage)
+            if source.is_symlink():
+                raise WorkspaceError(f"生成内容包含不支持的符号链接：{source.relative_to(stage)}")
+            if source.is_dir():
+                destination.mkdir()
+                created.append(destination)
+            else:
+                with destination.open("xb") as output:
+                    created.append(destination)
+                    with source.open("rb") as stream:
+                        shutil.copyfileobj(stream, output)
+                shutil.copymode(source, destination)
+        marker.unlink()
+    except (OSError, WorkspaceError):
+        # 目录只在为空时移除，保留期间由其他进程新增的内容。
+        cleanup_errors = []
+        for path in reversed(created):
+            try:
+                path.rmdir() if path.is_dir() else path.unlink()
+            except OSError as cleanup_error:
+                cleanup_errors.append(str(cleanup_error))
+        if marked and not cleanup_errors:
+            marker.unlink(missing_ok=True)
+        if cleanup_errors:
+            raise WorkspaceError(f"写入失败且清理未完成，请保留初始化标记并检查 {target}："
+                                 + "; ".join(cleanup_errors))
+        if made_target:
+            try:
+                target.rmdir()
+            except OSError:
+                pass
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:
     """解析命令参数，并以 JSON 返回工作区路径、版本和本地提交号。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", type=Path, help="目标工作区路径（上级目录需已存在）")
+    parser.add_argument("target", type=Path, nargs="?", default=Path.cwd(), help="目标工作区，默认当前空目录")
+    parser.add_argument("--prepared-source", type=Path, help="启动入口已获取的固定版本本地 Git 缓存")
     parser.add_argument("--source", required=True, help="允许使用的框架源仓库")
     parser.add_argument("--version", required=True, help="固定的框架发布标签，例如 v1.1.0")
     args = parser.parse_args(argv)
@@ -221,7 +284,8 @@ def main(argv: list[str] | None = None) -> int:
         version = ".".join(map(str, vibe_framework.semver(args.version)))
         path = args.target.expanduser()
         target = path.parent.resolve() / path.name
-        print(json.dumps(initialize(target, source, version, details, repositories), ensure_ascii=False))
+        print(json.dumps(initialize(target, source, version, details, repositories,
+                                    args.prepared_source.resolve() if args.prepared_source else None), ensure_ascii=False))
     except (WorkspaceError, vibe_framework.FrameworkError, OSError, ValueError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 1

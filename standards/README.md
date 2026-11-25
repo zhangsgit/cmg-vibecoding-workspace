@@ -76,7 +76,23 @@ Codex 中把 `/` 替换为美元符号。历史文档可继续读取和校验。
 
 ## 引入到新项目
 
-控制面仓库（建议命名 `<project>-hub`）有两种落地方式：
+通过 `npx skills add` 安装用户级 `init-workspace`，在 Codex 打开新项目的空目录后调用 `$init-workspace <业务描述>`。入口自带启动脚本，自动获取固定发布版本，确认项目资料后原地生成并提交，继续在当前目录写 PRD。无需手工 clone 框架和切换项目。
+
+安装需要 Node.js 22.20+ 和可用的 Git；初始化需要 Python 3.9+ 与 Git。发布 `v1.3.0` 标签后执行：
+
+```sh
+npx skills add \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v1.3.0/.agents/skills/init-workspace \
+  -g -a codex
+```
+
+`-g` 安装到用户级，`-a codex` 指定 Codex，安装范围只包含该 Skill 目录及随附脚本。已有同名入口时先检查来源，备份自行修改的内容后再确认安装。未发现 Skill 时重新打开聊天，必要时重启 Codex。私有仓库需已配置 Git 认证。Claude Code 使用 `.claude/skills/init-workspace` 源目录和 `-a claude-code`。详见 [Skills CLI 安装说明](https://github.com/vercel-labs/skills/blob/main/docs/commands.md#skills-add)。
+
+本地验证时，可将命令中的远程 URL 换成本仓库 `.agents/skills/init-workspace` 的绝对路径。发布前核对启动脚本默认版本与 `framework.yaml` 一致；即使从本地安装，默认初始化使用的框架标签也必须已发布。使用自定义团队框架源或版本时，初始化阶段显式传入 `--source` 和 `--version`，不用 HEAD 替代发布版本。
+
+缓存位于 `${XDG_CACHE_HOME:-~/.cache}/vibecoding/framework/`，按源地址和版本隔离，下载失败不留已发布缓存。初始化保留当前目录，普通复制异常会清理本次创建项；进程被强制终止时可能留下未完成目录，应先检查内容再处理。
+
+以下保留底层命令，供需要手工引导的场景使用。
 
 **方式一：`framework init`（推荐）**
 

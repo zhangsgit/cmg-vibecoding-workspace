@@ -6,7 +6,7 @@
 .claude/agents/<name>.md             →  .codex/agents/<name>.toml
 
 转换规则：
-- Skill：保留名称与描述，复制随附的 Markdown 和 Codex 调用配置 agents/openai.yaml；
+- Skill：保留名称与描述，复制随附的 Markdown、Python 脚本和 Codex 调用配置 agents/openai.yaml；
   argument-hint 变成正文「输入」说明；
   `$ARGUMENTS` 替换为参数占位；`/skill-name` 调用写法改为 Codex 的 `$skill-name`；
   正文开头加入 Codex 说明（如何派生子 Agent）。
@@ -108,8 +108,9 @@ def convert_agent(src: str, names: list[str], rel_src: str) -> str:
 
 
 def skill_resources(directory: Path) -> list[Path]:
-    """识别 Skill 的本地 Markdown 参考资料与 Codex 界面配置。"""
+    """识别 Skill 的 Markdown 资料、独立 Python 脚本与 Codex 界面配置。"""
     resources = [path for path in directory.rglob("*.md") if path != directory / "SKILL.md"]
+    resources.extend(directory.rglob("scripts/*.py"))
     metadata = directory / "agents/openai.yaml"
     if metadata.is_file():
         resources.append(metadata)

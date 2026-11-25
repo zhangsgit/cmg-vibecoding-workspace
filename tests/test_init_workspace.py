@@ -76,6 +76,13 @@ class InitWorkspaceTests(unittest.TestCase):
         self.assertIn("# 订单管理 · 研发控制面", readme)
         self.assertIn(self.config["description"], readme)
 
+    def test_current_directory_keeps_directory_identity(self):
+        self.target.mkdir()
+        inode = self.target.stat().st_ino
+        self.initialize()
+        self.assertEqual(self.target.stat().st_ino, inode)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
     def test_empty_repositories_and_repeat_keep_existing_edits(self):
         self.config.pop("repositories")
         self.config.pop("origin")
@@ -132,6 +139,15 @@ class InitWorkspaceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("Git commit 失败", result.stderr)
         self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_interrupted_copy_is_not_reported_as_existing_workspace(self):
+        self.initialize()
+        (self.target / ".vibe-initializing").write_text("上次初始化中断")
+        (self.target / "README.md").unlink()
+        result = self.initialize(check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("初始化未完成", result.stderr)
+        self.assertTrue((self.target / ".vibe-initializing").exists())
 
     def test_invalid_details_fail_before_creating_target(self):
         self.config["repositories"][0]["default_branch"] = "bad branch"
