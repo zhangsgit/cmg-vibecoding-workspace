@@ -2,7 +2,17 @@
 __pycache__/
 *.pyc
 .DS_Store
+Thumbs.db
 .claude/settings.local.json
+
+# 常用 IDE 与本地工具
+.idea/
+.vscode/
+*.log
+
+# 包管理器本地缓存
+/.pnpm-store/
+node_modules/
 
 # 业务仓库（nested 拓扑）：各自独立提交到自己的远端，hub 不跟踪
 /repos/*

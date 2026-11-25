@@ -11,6 +11,7 @@
 - 默认流程为 `write-prd`、`write-trd`、`to-task`、`implement`。任务确认后写入 `tasks/<TRD-ID>-tasks.md`，开发按依赖执行。
 - `vibe.py tickets` 检查任务覆盖与依赖，`gate TASK-xxx --ready` 检查单卡是否可开工。Codex 同步包含 Skill 的引用资料和调用设置。
 - 清理立项、独立 UI 设计、ADR、QA、发布运维和复盘的框架文件。旧文档仍可校验和追踪，对应类型停止新建。
+- `.gitignore` 受管区块补充常用忽略项：`.idea/`、`.vscode/`、`*.log`、`Thumbs.db`、`/.pnpm-store/`、`node_modules/`。
 
 ### 需人工迁移
 
