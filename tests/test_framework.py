@@ -1,6 +1,7 @@
 """vibe_framework.py 单元测试：python3 -m unittest discover tests -v"""
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -737,6 +738,15 @@ class RepoManifestTest(unittest.TestCase):
         for f in picked:
             with self.subTest(path=f):
                 self.assertEqual(vf.classify(self.manifest, f), "project")
+
+    def test_agents_local_standard_links_are_seeded(self):
+        references = set(re.findall(r"\]\((standards/local/[^)#]+)\)",
+                                   (ROOT / "AGENTS.md").read_text(encoding="utf-8")))
+        self.assertTrue(references, "AGENTS.md 未引用 standards/local 文件")
+        for path in references:
+            with self.subTest(path=path):
+                self.assertIn(path, self.manifest.seed)
+                self.assertIn(path, self.files)
 
     def test_managed_files_have_block(self):
         for path in ("AGENTS.md", "CLAUDE.md", ".gitignore"):

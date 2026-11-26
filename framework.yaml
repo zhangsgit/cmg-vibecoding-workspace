@@ -29,4 +29,6 @@ seed:             # 仅初始化时生成一次，之后归项目所有、升级
   docs/requirements/.gitkeep: tasks/.gitkeep
   - .github/CODEOWNERS
   - standards/local/README.md
+  - standards/local/31-编码规范-前端.md
+  - standards/local/31-编码规范-后端.md
   README.md: templates/project-README.md
