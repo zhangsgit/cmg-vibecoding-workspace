@@ -238,6 +238,65 @@ class PrdQualityTest(Base):
         self.assertTrue(any("PRD-002" in i and "优先级" in i for i in vibe.lint(self.tmp)))
 
 
+class TrdStructureTest(Base):
+    """新旧 TRD 结构兼容，章节简化不削弱需求与任务覆盖。"""
+
+    def design(self, *, lite=False, body=None):
+        self.prd()
+        meta = dict(id="TRD-001", title="方案", type="TRD", status="Approved",
+                    owner="architect", approvers=["李四"], refs=["PRD-001"],
+                    repos=["demo-backend"], updated="2026-11-26")
+        if lite:
+            meta["track"] = "lite"
+        if body is None:
+            body = ("## 现状与目标\n## 影响范围\n## 详细设计\n"
+                    "### TD-001-01 查询\nFR-001、FR-002\n"
+                    "### TD-001-02 工程配置\n技术目标：提供构建入口。\n"
+                    "## 实施与验证\n复用仓库构建检查。\n")
+        return self.write("docs/trd/TRD-001.md", fm(**meta) + body)
+
+    def test_new_structure_allows_omitting_inapplicable_chapters(self):
+        self.design()
+        self.assertEqual(vibe.lint(self.tmp), [])
+        self.assertEqual(vibe.gate(self.tmp, "TRD-001", ready=True), [])
+
+    def test_optional_pending_section_does_not_select_legacy_full_structure(self):
+        p = self.design()
+        p.write_text(p.read_text() + "## 待确认事项\n无。\n", encoding="utf-8")
+        self.assertEqual(vibe.lint(self.tmp), [])
+
+    def test_lite_card_does_not_require_recovery_or_pending_sections(self):
+        self.design(lite=True, body="## 改动方案\n### TD-001-01 查询\nFR-001、FR-002\n"
+                    "## 影响范围\n## 接口设计\n引用已有契约。\n## 测试要点\n")
+        self.assertEqual(vibe.lint(self.tmp), [])
+        self.assertEqual(vibe.gate(self.tmp, "TRD-001", ready=True), [])
+
+    def test_missing_core_design_is_still_rejected(self):
+        self.design(body="## 现状与目标\n## 影响范围\n## 实施与验证\n")
+        self.assertTrue(any("详细设计" in issue for issue in vibe.lint(self.tmp)))
+
+    def test_technical_goal_does_not_replace_business_requirement_coverage(self):
+        p = self.design()
+        p.write_text(p.read_text().replace("FR-001、FR-002", "FR-001"), encoding="utf-8")
+        self.assertTrue(any("FR-002" in issue for issue in vibe.gate(self.tmp, "TRD-001")))
+
+    def test_technical_design_still_requires_task_coverage(self):
+        self.design()
+        self.ticket("TASK-001", repos=("demo-backend",))
+        _, issues = vibe.ticket_batch(self.tmp, "TRD-001", vibe.scan(self.tmp),
+                                      vibe.index(vibe.scan(self.tmp)))
+        self.assertTrue(any("TD-001-02 没有任务卡覆盖" in issue for issue in issues))
+
+    def test_previous_default_and_full_structures_remain_valid(self):
+        self.prd()
+        self.trd()
+        self.assertEqual(vibe.lint(self.tmp), [])
+        self.design(body="## 现状分析\n## 影响范围\n## 详细设计\n"
+                    "### TD-001-01 查询\nFR-001、FR-002\n## 验证要点\n")
+        self.assertEqual(vibe.lint(self.tmp), [])
+        self.assertEqual(vibe.gate(self.tmp, "TRD-001", ready=True), [])
+
+
 class GateTest(Base):
     def test_trd_gate_passes(self):
         self.prd()
@@ -456,7 +515,7 @@ class DefaultWorkflowTest(Base):
         prd_text = prd.read_text(encoding="utf-8").replace(
             "## 验收标准", "### FR-001 查询栏目\n\n## 验收标准\n\n#### AC-001（FR-001）返回栏目")
         trd_text = trd.read_text(encoding="utf-8").replace("repos: []", "repos: [demo-backend]").replace(
-            "## 验证要点", "### TD-001-01 查询接口\n\n关联需求 FR-001\n\n## 验证要点")
+            "## 详细设计", "## 详细设计\n\n### TD-001-01 查询接口\n\n关联需求 FR-001")
         prd.write_text(prd_text, encoding="utf-8")
         trd.write_text(trd_text, encoding="utf-8")
         self.assertFalse(vibe.gate(self.tmp, "PRD-001"))

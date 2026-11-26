@@ -29,11 +29,11 @@ Claude Code 与 Codex 共用同一套规范、Agent 和 Skills。Claude Code 用
 3. 按提示确认名称、简介、两位负责人和当前目录。入口检查 Python 与 Git，自动缓存确定的框架发布版本，在当前目录创建工作区并完成首次本地提交。
 4. 在当前项目继续 `$write-prd`。新工作区自带后续研发 Skills，初始化入口只安装在用户级目录。加入已有项目时，直接打开团队提供的 hub。
 
-发布 `v1.4.1` 标签后，执行以下命令安装到用户级目录，供 Codex 使用：
+发布 `v1.5.0` 标签后，执行以下命令安装到用户级目录，供 Codex 使用：
 
 ```sh
 npx skills add \
-  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v1.4.1/.agents/skills/init-workspace \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v1.5.0/.agents/skills/init-workspace \
   -g -a codex
 ```
 

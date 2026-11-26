@@ -94,7 +94,7 @@ REQUIRED_SECTIONS = {
     "UXD": ["设计目标", "信息架构", "用户流程", "页面清单", "页面状态", "交互规则", "文案", "待确认事项"],
     "TRD": ["设计目标", "现状分析", "影响范围", "总体设计", "详细设计", "接口契约", "数据设计", "异常处理",
             "兼容性", "安全设计", "测试设计", "发布与回滚", "需求追踪", "备选方案", "待确认事项"],
-    "TRD-lite": ["改动方案", "影响范围", "测试要点", "回滚方式", "待确认事项"],
+    "TRD-lite": ["改动方案", "影响范围", "测试要点"],
     "ADR": ["背景", "决策", "备选方案", "后果"],
     "API": ["接口概览", "接口定义", "错误码", "兼容策略"],
     "TEST": ["测试范围", "测试策略", "测试用例", "测试结果", "结论"],
@@ -176,7 +176,11 @@ class Doc:
 
     @property
     def default_workflow(self) -> bool:
-        """旧轨道和省略 track 的旧模板仍按原有规则处理。"""
+        """兼容新旧默认模板，附加待确认章节不将新 TRD 误判为旧完整轨道。"""
+        if self.type == "TRD" and "track" not in self.meta:
+            titles = h2_titles(self.clean)
+            if any("现状与目标" in title or "实施与验证" in title for title in titles):
+                return True
         return self.type in DEFAULT_SECTIONS and "track" not in self.meta and not any(
             "待确认事项" in title for title in h2_titles(self.clean)
         )
@@ -571,10 +575,12 @@ def lint_doc(doc: Doc, all_ids: dict[str, Doc], root: Path) -> list[str]:
         sections = ["交付行为", "验收标准"]
         for msg in ticket_issues(doc, all_ids):
             err(msg)
+    # 默认 TRD 接受新旧标题；专项章节是否适用继续由内容评审核对。
+    aliases = {"现状分析": "现状与目标", "验证要点": "实施与验证"} if doc.type == "TRD" and default_workflow else {}
     for sec in sections:
         if frozen and doc.type == "PRD" and sec in PRD_NEW_SECTIONS:
             continue
-        if not any(sec in t for t in titles):
+        if not any(sec in t or (sec in aliases and aliases[sec] in t) for t in titles):
             err(f"缺少必填章节「{sec}」")
 
     if doc.type == "PRD":
