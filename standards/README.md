@@ -2,6 +2,7 @@
 
 - 开始工作时读 [流程总纲](00-流程总纲.md) 和 [Agent 协作规范](01-Agent协作规范.md)。
 - 起草文档时读 [文档通用规范](02-文档通用规范.md)、[PRD 规范](11-PRD规范.md) 或 [TRD 规范](20-TRD规范.md)。
+- 预审、正式评审和复审共同遵循[文档评审原则](12-文档评审原则.md)。PRD 使用[轻量评审记录](../.claude/skills/prd-review/references/review-record.md)，TRD 沿用现有记录；记录由技能核对，不新增机器门禁。
 - 实现时读 [编码规范](31-编码规范.md) 和 [Git 协作规范](33-Git协作规范.md)，按改动需要查阅接口、数据库、安全和评审规范。
 - 项目补充写在 [standards/local/](local/README.md)，优先于通用规范。
 
@@ -78,11 +79,11 @@ Codex 中把 `/` 替换为美元符号。历史文档可继续读取和校验。
 
 通过 `npx skills add` 安装用户级 `init-workspace`，在 Codex 打开新项目的空目录后调用 `$init-workspace <业务描述>`。入口自带启动脚本，自动获取固定发布版本，确认项目资料后原地生成并提交，继续在当前目录写 PRD。无需手工 clone 框架和切换项目。
 
-安装需要 Node.js 22.20+ 和可用的 Git；初始化需要 Python 3.9+ 与 Git。发布 `v1.3.0` 标签后执行：
+安装需要 Node.js 22.20+ 和可用的 Git；初始化需要 Python 3.9+ 与 Git。发布 `v1.4.0` 标签后执行：
 
 ```sh
 npx skills add \
-  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v1.3.0/.agents/skills/init-workspace \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v1.4.0/.agents/skills/init-workspace \
   -g -a codex
 ```
 
