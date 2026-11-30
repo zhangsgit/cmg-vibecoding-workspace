@@ -260,6 +260,18 @@ class TrdStructureTest(Base):
         self.assertEqual(vibe.lint(self.tmp), [])
         self.assertEqual(vibe.gate(self.tmp, "TRD-001", ready=True), [])
 
+    def test_design_scope_heading_accepts_standard_and_lite_documents(self):
+        """范围章改名后，两种模板仍可校验并进入任务阶段。"""
+        for lite in (False, True):
+            with self.subTest(lite=lite):
+                body = ("## 改动方案\n### TD-001-01 查询\nFR-001、FR-002\n"
+                        "## 设计范围\n## 测试要点\n") if lite else (
+                        "## 现状与目标\n## 设计范围\n## 详细设计\n"
+                        "### TD-001-01 查询\nFR-001、FR-002\n## 实施与验证\n")
+                self.design(lite=lite, body=body)
+                self.assertEqual(vibe.lint(self.tmp), [])
+                self.assertEqual(vibe.gate(self.tmp, "TRD-001", ready=True), [])
+
     def test_optional_pending_section_does_not_select_legacy_full_structure(self):
         p = self.design()
         p.write_text(p.read_text() + "## 待确认事项\n无。\n", encoding="utf-8")

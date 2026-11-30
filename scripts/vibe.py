@@ -575,8 +575,11 @@ def lint_doc(doc: Doc, all_ids: dict[str, Doc], root: Path) -> list[str]:
         sections = ["交付行为", "验收标准"]
         for msg in ticket_issues(doc, all_ids):
             err(msg)
-    # 默认 TRD 接受新旧标题；专项章节是否适用继续由内容评审核对。
-    aliases = {"现状分析": "现状与目标", "验证要点": "实施与验证"} if doc.type == "TRD" and default_workflow else {}
+    # 范围章的新旧标题适用于所有 TRD；默认轨道另兼容目标与验证章的改名。
+    # 专项章节是否适用继续由内容评审核对，不要求历史文档批量改名。
+    aliases = {"影响范围": "设计范围"} if doc.type == "TRD" else {}
+    if doc.type == "TRD" and default_workflow:
+        aliases.update({"现状分析": "现状与目标", "验证要点": "实施与验证"})
     for sec in sections:
         if frozen and doc.type == "PRD" and sec in PRD_NEW_SECTIONS:
             continue

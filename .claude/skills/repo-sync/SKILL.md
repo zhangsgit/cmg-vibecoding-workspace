@@ -12,7 +12,7 @@ argument-hint: [仓库名，如 my-project-server] [TRD-ID]
    - 缺失的仓库按 `config/repositories.yaml` 克隆到 `repos/<仓库名>`；
    - 已存在且干净的仓库 fetch 后按上游快进；**有未提交改动的只 fetch 并报告**，不要 stash / reset；
    - 输出中出现 ❌ 或「已分叉」：停止并把原文报告给人类。
-2. 指定了 TRD-ID 时，检查工作区并按仓库约定从默认分支准备开发分支，例如 `feature/TRD-001-channel-query`。已有该分支时沿用。发现未提交改动影响切换时，先报告现状。
+2. 指定了 TRD-ID 时，按 [Git 协作规范的开工分支规则](../../../standards/33-Git协作规范.md#21-开工分支)准备分支：用户指定的开发分支优先，否则复用本 TRD 的已有分支；缺少时从更新后的默认分支创建，例如 `feature/TRD-001-channel-query`。同一 TRD 的任务共用该分支，恢复任务沿用记录中的分支，不每次重新创建。未提交改动影响切换、分支归属不明或基线无法更新时，报告并暂停受影响仓库。`/implement` 开工前仍须核对实际分支；monorepo 由 `/implement` 在代码所在仓库完成此检查。
 3. 技术调研可直接读取同步后的代码。
 4. 检查仓库根目录是否有 `AGENTS.md`；没有则提醒人类基于 `templates/repo/AGENTS.md` 补充（这是开发 Agent 的技术栈细则来源）。
 5. 执行 `python3 scripts/vibe.py repos status`，把表格输出给人类。
