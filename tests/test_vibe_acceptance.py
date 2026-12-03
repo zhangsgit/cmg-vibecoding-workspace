@@ -4,7 +4,7 @@ import json
 import subprocess
 import sys
 
-from test_vibe import Base, ROOT, fm, vibe
+from test_vibe import Base, ROOT, vibe
 
 
 def acceptance_record(repos=("demo-backend", "demo-frontend")):
@@ -20,7 +20,7 @@ def acceptance_record(repos=("demo-backend", "demo-frontend")):
                   "executed_at": "2026-12-03T10:00:00+08:00", "versions": versions,
                   "result": "Passed", "report": "reports/verify.xml"}],
         "results": [{"id": "AC-01", "status": "Passed", "run": "R1"}],
-        "delivery_versions": versions, "test_changes": "原基线测试未修改，已评审核对"
+        "delivery_versions": dict(versions), "test_changes": "原基线测试未修改，已评审核对"
     }
 
 
@@ -38,11 +38,12 @@ class AcceptanceWorkflowTest(Base):
     def save(self, *, record=None, schema="2", status="Doing", kind="implementation", checklist=None):
         payload = self.record if record is None else record
         path = self.ticket("TASK-001", status=status, covers=("TD-001-01", "TD-001-02"))
-        text = path.read_text()
+        original = self.task_sections["TASK-001"]
+        text = original
         text = text.replace("status: " + status, f"status: {status}\ntask_schema: {schema}\ntask_kind: {kind}")
         text = text.replace("- [ ] 可查询栏目", checklist or "- [ ] AC-01 用户拥有权限时查询成功，撤权后返回403")
         text += "\n### 验收记录\n\n```json acceptance\n" + json.dumps(payload, ensure_ascii=False, indent=2) + "\n```\n"
-        path.write_text(text)
+        path.write_text(path.read_text().replace(original, text))
         return path
 
     def cli(self, *args):
@@ -206,3 +207,103 @@ class AcceptanceWorkflowTest(Base):
         self.save()
         self.check("plan")
         self.assertFalse(marker.exists())
+
+    def test_new_baseline_cannot_be_the_final_business_commit(self):
+        self.record["baselines"][0].update(kind="new", commit="a" * 40)
+        self.save()
+        result = self.done()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("单独提交", result.stdout + result.stderr)
+
+    def test_invalid_types_dates_and_private_reports_are_rejected_cleanly(self):
+        changes = [
+            ("plans", "method", []), ("plans", "baseline", {}),
+            ("baselines", "commit", {}), ("runs", "versions", []),
+            ("runs", "executed_at", "2026-12-03T10:00:00"),
+            ("runs", "report", "/Users/private/report.xml"),
+            ("results", "run", []), ("results", "status", "Ignored"),
+        ]
+        for section, field, value in changes:
+            with self.subTest(section=section, field=field):
+                record = copy.deepcopy(self.record)
+                record[section][0][field] = value
+                self.save(record=record)
+                output = self.check(success=False)
+                self.assertNotIn("Traceback", output)
+
+    def test_legacy_done_does_not_block_new_task_and_schema_cannot_be_unknown(self):
+        self.ticket("TASK-002", status="Done", covers=("TD-001-02",))
+        self.save()
+        result = self.done()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.save(schema="99")
+        self.check("plan", success=False, contains="task_schema")
+
+    def test_done_acceptance_can_record_failure_and_invalidates_overall_pass(self):
+        result = self.done()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.cli("task-finish", "TRD-001", "--status", "Passed", "--result", "全量通过")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        path = self.tmp / "tasks/TRD-001-tasks.md"
+        original = vibe.index(vibe.scan(self.tmp))["TASK-001"]
+        text = path.read_text()
+        self.record["results"][0]["status"] = "Failed"
+        self.record["runs"][0].update(result="Failed", reason="实际请求返回200，预期403")
+        from vibe_acceptance import BLOCK
+        text = BLOCK.sub(lambda _: "```json acceptance\n" + json.dumps(self.record) + "\n```", text)
+        path.write_text(text)
+        result = self.cli("task-acceptance", "TASK-001", "--result", "补验发现回归，需修复任务")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        task = vibe.index(vibe.scan(self.tmp))["TASK-001"]
+        meta, _ = vibe.parse_front_matter(path.read_text())
+        self.assertEqual((task.status, task.meta["acceptance_status"]), ("Done", "Failed"))
+        self.assertEqual(task.meta["commits"], original.meta["commits"])
+        self.assertEqual(task.meta["result"], original.meta["result"])
+        self.assertEqual(meta["verification"], "Pending")
+
+    def test_shared_passed_run_and_multiple_criteria(self):
+        plan = copy.deepcopy(self.record["plans"][0])
+        plan["id"] = "AC-02"
+        self.record["plans"].append(plan)
+        self.record["results"].append({"id": "AC-02", "status": "Passed", "run": "R1"})
+        self.save(checklist="- [ ] AC-01 有权限时成功\n- [ ] AC-02 撤权后拒绝")
+        self.check()
+
+    def test_late_test_changes_require_new_evidence_and_checked_status_syncs(self):
+        result = self.done()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        path = self.tmp / "tasks/TRD-001-tasks.md"
+        self.assertIn("- [x] AC-01", path.read_text())
+        from vibe_acceptance import BLOCK
+        self.record["results"][0]["status"] = "Blocked"
+        self.record["runs"][0].update(result="Blocked", reason="权限不足", recovery="修复权限后补跑")
+        path.write_text(BLOCK.sub(lambda _: "```json acceptance\n" + json.dumps(self.record) + "\n```", path.read_text()))
+        result = self.cli("task-acceptance", "TASK-001", "--result", "验收受阻")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("- [ ] AC-01", path.read_text())
+
+    def test_checked_blocked_item_rejected_by_delivery_but_supplement_can_sync(self):
+        self.record["results"][0]["status"] = "Blocked"
+        self.record["runs"][0].update(result="Blocked", reason="无容器权限", recovery="取得权限后补跑")
+        self.save(checklist="- [x] AC-01 撤权后拒绝")
+        self.check(success=False, contains="勾选")
+        result = self.cli("task-acceptance", "TASK-001", "--result", "更正受阻验收勾选")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.check()
+
+    def test_two_file_framework_bootstrap_does_not_require_acceptance_module(self):
+        import shutil
+        directory = self.tmp / "bootstrap"
+        directory.mkdir()
+        for filename in ("vibe.py", "vibe_framework.py"):
+            shutil.copyfile(ROOT / "scripts" / filename, directory / filename)
+        result = subprocess.run([sys.executable, str(directory / "vibe.py"), "framework", "init"],
+                                cwd=directory, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("init 需要 --source", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        result = subprocess.run([sys.executable, str(directory / "vibe.py"), "lint"],
+                                cwd=directory, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("vibe_acceptance.py", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)

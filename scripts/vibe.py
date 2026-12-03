@@ -45,6 +45,13 @@ from typing import TYPE_CHECKING
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vibe_framework  # noqa: E402
+# 兼容只复制两个主脚本的 framework 引导入口；业务命令仍要求完整安装。
+try:
+    import vibe_acceptance  # noqa: E402
+except ModuleNotFoundError as exc:
+    if exc.name != "vibe_acceptance":
+        raise
+    vibe_acceptance = None
 
 if TYPE_CHECKING:
     from vibe_init_project import ProjectSeed
@@ -80,7 +87,7 @@ TASK_TRANSITIONS = {
     "Blocked": {"Todo"},
     "Done": set(),
 }
-VERIFICATION_STATUSES = ("Pending", "Passed", "Failed")
+VERIFICATION_STATUSES = ("Pending", "Passed", "Failed", "Partial", "Blocked")
 BUG_STATUSES = ["Open", "Fixing", "Verified", "Closed"]
 NON_APPROVABLE = {"TASK", "BUG"}
 
@@ -507,6 +514,10 @@ def ticket_issues(doc: Doc, ids: dict[str, Doc], *, require_complete: bool = Fal
             issues.append("任务必须写明交付行为")
         if not re.search(r"^\s*- \[[ xX]\][ \t]+\S", sections.get("验收标准", ""), re.M):
             issues.append("任务必须至少写一项可验证的验收标准")
+    if "task_schema" in doc.meta and not vibe_acceptance.modern(doc):
+        issues.append("不支持的 task_schema，当前为 2")
+    if require_complete and vibe_acceptance.modern(doc):
+        issues.extend(vibe_acceptance.check(doc, "plan"))
     return issues
 
 
@@ -628,11 +639,11 @@ def lint(root: Path) -> list[str]:
         meta, _ = parse_front_matter(path.read_text(encoding="utf-8"))
         verification = meta.get("verification")
         if verification not in VERIFICATION_STATUSES:
-            issues.append(f"{path.relative_to(root)}: verification 必须为 Pending、Passed 或 Failed")
+            issues.append(f"{path.relative_to(root)}: verification 必须为 Pending、Passed、Failed、Partial 或 Blocked")
         tasks = [doc for doc in docs if doc.path == path]
         if not tasks:
             issues.append(f"{path.relative_to(root)}: 任务文档必须包含至少一项任务")
-        if verification in ("Passed", "Failed") and (not all(task.status == "Done" for task in tasks)
+        if verification in VERIFICATION_STATUSES[1:] and (not all(task.status == "Done" for task in tasks)
                                                         or not str(meta.get("verification_result", "")).strip()):
             issues.append(f"{path.relative_to(root)}: 仅在全部任务 Done 后登记整体验证及其结果")
     all_tds = {td for d in docs if d.type == "TRD" for td in td_sections(d)}
@@ -1015,6 +1026,8 @@ def task_update(root: Path, task_id: str, state: str, result: str | None, commit
     task = _get(root, task_id)
     if task.task_span is None:
         raise VibeError(f"{task_id} 不是任务文档中的任务")
+    if state in ("Doing", "Done") and not vibe_acceptance.modern(task):
+        raise VibeError("继续实施前须补齐 task_schema: 2 及验收记录；历史 Done 任务无需迁移")
     if state not in TASK_TRANSITIONS.get(task.status, ()):
         raise VibeError(f"{task_id} 不能从 {task.status} 转为 {state}")
     if state in ("Doing", "Done") and (fails := gate(root, task_id, ready=True)):
@@ -1030,9 +1043,20 @@ def task_update(root: Path, task_id: str, state: str, result: str | None, commit
         if repo in recorded and recorded[repo] != sha:
             raise VibeError(f"{task_id} 已登记 {repo} 的提交 {recorded[repo]}")
         recorded[repo] = sha
-    if state == "Done" and set(repos) - recorded.keys():
+    if state == "Done" and (fails := vibe_acceptance.check(task, "delivery")):
+        raise VibeError(f"{task_id} 交付检查未通过：\n  - " + "\n  - ".join(fails))
+    if state == "Done" and task.meta.get("task_kind") != "verification" and set(repos) - recorded.keys():
         raise VibeError(f"{task_id} 缺少提交号：{', '.join(sorted(set(repos) - recorded.keys()))}")
+    if state == "Done":
+        record, _ = vibe_acceptance.read_record(task)
+        for baseline in record.get("baselines", []):
+            if baseline.get("kind") == "new" and recorded.get(baseline.get("repo")) == baseline.get("commit"):
+                raise VibeError("新增测试基线必须单独提交，不能与最终业务提交相同")
     entry = set_meta(set_meta(task.text, "status", state), "updated", today())
+    if vibe_acceptance.modern(task):
+        entry = set_meta(entry, "acceptance_status", vibe_acceptance.summary(task))
+        if state == "Done":
+            entry = vibe_acceptance.sync_checklist(task, entry)
     if result is not None:
         entry = set_meta(entry, "result", json.dumps(result.strip(), ensure_ascii=False))
     if recorded:
@@ -1044,6 +1068,36 @@ def task_update(root: Path, task_id: str, state: str, result: str | None, commit
     write_task_list(task.path, text[:start] + entry + text[end:])
 
 
+def task_check(root: Path, task_id: str, phase: str) -> None:
+    """检查任务验收记录，绝不执行记录中的命令。"""
+    task = _get(root, task_id)
+    if not task.ticket:
+        raise VibeError(f"{task_id} 不是任务")
+    if fails := vibe_acceptance.check(task, phase):
+        raise VibeError(f"{task_id} {phase} 检查未通过：\n  - " + "\n  - ".join(fails))
+
+
+def task_acceptance(root: Path, task_id: str, result: str) -> str:
+    """补跑验收后刷新汇总；保留实现状态与原业务提交。"""
+    task_check(root, task_id, "evidence")
+    task = _get(root, task_id)
+    if not result.strip():
+        raise VibeError("验收更新必须记录非空结果")
+    state = vibe_acceptance.summary(task)
+    entry = set_meta(set_meta(task.text, "acceptance_status", state), "updated", today())
+    entry = set_meta(entry, "acceptance_result", json.dumps(result.strip(), ensure_ascii=False))
+    entry = vibe_acceptance.sync_checklist(task, entry)
+    start, end = task.task_span
+    text = task.path.read_text(encoding="utf-8")
+    if text[start:end] != task.text:
+        raise VibeError("任务文档已变化，请重新读取后重试")
+    # 验收记录与整体验证失效在同一次原子写入完成，避免中断留下旧的 Passed。
+    text = text[:start] + entry + text[end:]
+    text = set_meta(set_meta(text, "verification", "Pending"), "verification_result", '\"\"')
+    write_task_list(task.path, text)
+    return state
+
+
 def task_finish(root: Path, trd_id: str, state: str, result: str) -> None:
     """在全部任务完成后登记跨任务的整体验证结果。"""
     docs = scan(root)
@@ -1052,6 +1106,13 @@ def task_finish(root: Path, trd_id: str, state: str, result: str) -> None:
         raise VibeError("\n".join(fails))
     if any(task.status != "Done" for task in tasks) or not result.strip():
         raise VibeError("全部任务 Done 后才能登记整体验证，且 --result 必须说明结果")
+    if state == "Passed":
+        for task in tasks:
+            if vibe_acceptance.modern(task):
+                if issues := vibe_acceptance.check(task, "evidence"):
+                    raise VibeError(f"{task.id} 验收证据无效：" + "；".join(issues))
+                if vibe_acceptance.summary(task) != "Passed":
+                    raise VibeError(f"{task.id} 验收尚未全部通过，不能登记整体验证 Passed")
     path = tasks[0].path
     text = path.read_text(encoding="utf-8")
     meta, _ = parse_front_matter(text)
@@ -1399,6 +1460,12 @@ def main(argv=None) -> int:
     p.add_argument("--status", required=True, choices=TASK_STATUSES)
     p.add_argument("--result")
     p.add_argument("--commit", action="append", default=[], metavar="REPO=HASH")
+    p = sub.add_parser("task-check", help="检查验收计划、测试基线或交付证据，不执行测试命令")
+    p.add_argument("task_id")
+    p.add_argument("--phase", required=True, choices=("plan", "baseline", "delivery"))
+    p = sub.add_parser("task-acceptance", help="补跑后更新验收状态，保持实现状态")
+    p.add_argument("task_id")
+    p.add_argument("--result", required=True)
     p = sub.add_parser("task-finish", help="登记 TRD 的整体验证结果")
     p.add_argument("trd_id")
     p.add_argument("--status", required=True, choices=VERIFICATION_STATUSES[1:])
@@ -1441,6 +1508,8 @@ def main(argv=None) -> int:
     try:
         if args.cmd == "framework":
             return _framework_cmd(args)
+        if vibe_acceptance is None:
+            raise VibeError("缺少 scripts/vibe_acceptance.py，请完成框架初始化或升级后再执行业务命令")
         root = find_root(Path(args.root) if args.root else Path.cwd())
         if args.root and root != Path(args.root).resolve():
             raise VibeError(f"--root 指定的目录缺少 config/project.yaml：{args.root}")
@@ -1522,13 +1591,21 @@ def main(argv=None) -> int:
                 state = ""
                 if task.id in waiting:
                     state = f"等待 {'，'.join(reasons)}" if reasons else ("可恢复" if task.status == "Doing" else "可开工")
-                print(" ".join(filter(None, (task.id, task.status, state, str(task.meta['title'])))))
+                acceptance = f"验收 {vibe_acceptance.summary(task)}" if vibe_acceptance.modern(task) else "验收 Legacy"
+                print(" ".join(filter(None, (task.id, task.status, state, str(task.meta['title']), acceptance))))
             meta, _ = parse_front_matter(tickets[0].path.read_text(encoding="utf-8"))
             print(f"整体验证 {meta['verification']}")
         elif args.cmd == "task-update":
             with task_write_lock(root):
                 task_update(root, args.task_id, args.status, args.result, args.commit)
             print(f"{args.task_id} {args.status}")
+        elif args.cmd == "task-check":
+            task_check(root, args.task_id, args.phase)
+            print(f"{args.task_id} {args.phase} 检查通过（记录结构及引用关系）")
+        elif args.cmd == "task-acceptance":
+            with task_write_lock(root):
+                state = task_acceptance(root, args.task_id, args.result)
+            print(f"{args.task_id} 验收 {state}")
         elif args.cmd == "task-finish":
             with task_write_lock(root):
                 task_finish(root, args.trd_id, args.status, args.result)

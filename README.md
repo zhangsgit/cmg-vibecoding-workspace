@@ -29,11 +29,11 @@ Claude Code 与 Codex 共用同一套规范、Agent 和 Skills。Claude Code 用
 3. 按提示确认名称、简介、两位负责人和当前目录。入口检查 Python 与 Git，自动缓存确定的框架发布版本，在当前目录创建工作区并完成首次本地提交。
 4. 在当前项目继续 `$write-prd`。新工作区自带后续研发 Skills，初始化入口只安装在用户级目录。加入已有项目时，直接打开团队提供的 hub。
 
-发布 `v1.6.0` 标签后，执行以下命令安装到用户级目录，供 Codex 使用：
+发布 `v1.7.0` 标签后，执行以下命令安装到用户级目录，供 Codex 使用：
 
 ```sh
 npx skills add \
-  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v1.6.0/.agents/skills/init-workspace \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v1.7.0/.agents/skills/init-workspace \
   -g -a codex
 ```
 
@@ -107,7 +107,7 @@ AI 按 PRD 规范评审，门禁通过后登记产品负责人的批准。只想
 /implement TASK-002     # 或单独执行一项
 ```
 
-每项任务按 `tdd` 验证行为、用 `code-review` 核对编码规范和验收标准，再用 `git-commit-message` 生成提交信息，提交到对应业务仓库的开发分支。整份 TRD 完成后运行一次全量测试。推送和创建 PR 由人类另行授权。
+拆任务时逐项确定验收条件、预期、测试入口及数据准备清理。每项任务先提交测试基线，以快速单元测试推进 `tdd`，集成测试用于验收，已有覆盖直接复用；用 `code-review` 核对测试变化和执行证据，再提交业务实现。实现与验收状态分开，环境或第三方受阻时保留原因和恢复条件，继续独立工作。整份 TRD 完成后分别执行全量单测和集成验收。推送和创建 PR 由人类另行授权。具体字段及示例见[任务拆解规范](standards/30-任务拆解规范.md)。
 
 ### 3.7 随时查看进度
 
@@ -124,9 +124,9 @@ AI 按 PRD 规范评审，门禁通过后登记产品负责人的批准。只想
 |---|---|---|---|
 | 定需求 | `/write-prd`、`/prd-review` | `docs/prd/PRD-*.md` | 无未关闭的待确认事项，FR 及验收标准齐全，产品负责人批准 |
 | 定方案 | `/write-trd`、`/trd-review` | `docs/trd/TRD-*.md` | 关联一份 PRD，`repos` 已登记，FR 被 TD 覆盖，技术负责人批准 |
-| 排任务 | `/to-task` | `tasks/<TRD-ID>-tasks.md` | 任务覆盖 TRD 设计项，依赖闭合 |
+| 排任务 | `/to-task` | `tasks/<TRD-ID>-tasks.md` | TD 覆盖、依赖闭合，逐项验收计划完整 |
 | 备仓库 | `/repo-sync`、`/init-project` | `repos/<仓库名>/` | 新仓库构建通过并完成首次提交 |
-| 写代码 | `/implement` | 业务仓库提交 | 每项任务自测与评审通过，任务卡记录提交号 |
+| 写代码 | `/implement` | 测试基线与业务提交、验收证据 | 实现及必要评审完成，验收通过或受阻原因及恢复条件明确 |
 
 审批由人类决定。评审技能只能登记已确认的批准，不能修改已批准的正文。终端中的人工操作：
 
@@ -141,7 +141,10 @@ python3 scripts/vibe.py reopen PRD-001 --reason "原因" # 重新打开已批准
 ```bash
 python3 scripts/vibe.py status                # 项目状态与待审批
 python3 scripts/vibe.py lint                  # 校验所有文档
-python3 scripts/vibe.py tickets TRD-001       # 任务覆盖与可开工项
+python3 scripts/vibe.py tickets TRD-001       # 任务覆盖、可开工项与验收状态
+python3 scripts/vibe.py task-check TASK-001 --phase baseline # 实现前检查测试基线
+python3 scripts/vibe.py task-check TASK-001 --phase delivery # 检查交付证据
+python3 scripts/vibe.py task-acceptance TASK-001 --result "补验结果" # Done 后补验
 python3 scripts/vibe.py trace                 # 需求、设计与任务关联
 python3 scripts/vibe.py repos sync            # 克隆 / 更新业务仓库
 python3 scripts/vibe.py repos status          # 各仓库分支与改动
