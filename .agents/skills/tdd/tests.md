@@ -1,6 +1,8 @@
 <!-- 由 scripts/codex_sync.py 从 .claude/skills/tdd/tests.md 生成，请勿手改 -->
 # 好测试与坏测试
 
+本文Java示例用于业务仓库的单元测试或必要内部集成测试。拆任务时准备的接口验收放在workspace `acceptance/<TASK-ID>/`，使用Python通过实际接口断言结果，并准备隔离数据和失败清理；业务默认单测不运行这些待实现脚本。
+
 ## 好测试
 
 **通过真实接口验证**：从公开入口调用，断言调用方关心的结果，

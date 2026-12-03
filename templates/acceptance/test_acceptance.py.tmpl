@@ -1,0 +1,39 @@
+"""按任务需求替换本样式后，才可通过prepared检查。默认不随业务单测执行。"""
+import unittest
+
+from fixtures import cleanup, load_config, prepare, wait_ready
+
+
+class AcceptanceTest(unittest.TestCase):
+    """通过应用公开入口验证当前任务，不能只断言Mock调用。"""
+
+    def run(self, result=None):
+        """普通异常交给unittest报告，Ctrl+C等重抛时仍兜底清理。"""
+        self._cleanup_pending = False
+        try:
+            return super().run(result)
+        finally:
+            self._cleanup_data()
+
+    def _cleanup_data(self):
+        """普通清理与中断兜底共享标志，每次创建的数据只清理一次。"""
+        if self._cleanup_pending:
+            self._cleanup_pending = False
+            cleanup(self.config, self.state)
+
+    def setUp(self):
+        self.config = load_config()
+        wait_ready(self.config)
+        self.state = {}
+        # 在准备数据前登记清理，覆盖初始化到一半即失败的情况。
+        self._cleanup_pending = True
+        self.addCleanup(self._cleanup_data)
+        prepare(self.config, self.state)
+
+    def test_ac_01(self):
+        """替换为前置条件、实际操作及明确断言，关联任务AC-01。"""
+        raise NotImplementedError("请按已批准契约完成验收，空样式不能算准备完成")
+
+
+if __name__ == "__main__":
+    unittest.main()

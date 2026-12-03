@@ -47,6 +47,13 @@ class ManifestTest(unittest.TestCase):
                                                       "standards/local/x.md")],
                          ["owned", "managed", "seed", "project", "project"])
 
+    def test_acceptance_assets_are_project_owned_even_with_greedy_manifest(self):
+        manifest = vf.Manifest("1.8.0", ["acceptance/**", "**"], [], {})
+        for path in ("acceptance/TASK-001/test_permission.py", "acceptance/TASK-001/fixtures.py",
+                     "acceptance/support/http_client.py", "acceptance/reports/task-001.txt"):
+            with self.subTest(path=path):
+                self.assertEqual(vf.classify(manifest, path), "project")
+
     def test_classify_project_layer_hardcoded(self):
         greedy = ["docs/**", "tasks/**", "config/**", "repos.lock", "repos/**", ".vibe/**", "standards/**"]
         m = vf.Manifest("1", greedy, [], {"docs/project/overview.md": "templates/overview.md"})

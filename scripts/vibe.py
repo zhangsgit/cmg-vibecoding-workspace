@@ -512,10 +512,10 @@ def ticket_issues(doc: Doc, ids: dict[str, Doc], *, require_complete: bool = Fal
         sections = dict(h2_sections(doc.clean))
         if not sections.get("交付行为", "").strip():
             issues.append("任务必须写明交付行为")
-        if not re.search(r"^\s*- \[[ xX]\][ \t]+\S", sections.get("验收标准", ""), re.M):
+        if not vibe_acceptance.current(doc) and not re.search(r"^\s*- \[[ xX]\][ \t]+\S", sections.get("验收标准", ""), re.M):
             issues.append("任务必须至少写一项可验证的验收标准")
     if "task_schema" in doc.meta and not vibe_acceptance.modern(doc):
-        issues.append("不支持的 task_schema，当前为 2")
+        issues.append("不支持的 task_schema，新任务使用 3，旧版 2 仅供历史兼容")
     if require_complete and vibe_acceptance.modern(doc):
         issues.extend(vibe_acceptance.check(doc, "plan"))
     return issues
@@ -760,6 +760,8 @@ def gate(root: Path, doc_id: str, *, ready: bool = False) -> list[str]:
         if not fails:
             fails.extend(f"前置任务 {ref} 尚未 Done" for ref in pending_blockers(doc, ids))
             fails.extend(task_init_waits(root, doc, ids[doc.refs[0]]))
+            if vibe_acceptance.current(doc):
+                fails.extend(vibe_acceptance.check(doc, "prepared", root=root))
         return fails
     fails = [i.split(": ", 1)[1] for i in lint(root) if i.startswith(str(doc.path.relative_to(root)) + ":")]
     if ready:
@@ -1026,8 +1028,8 @@ def task_update(root: Path, task_id: str, state: str, result: str | None, commit
     task = _get(root, task_id)
     if task.task_span is None:
         raise VibeError(f"{task_id} 不是任务文档中的任务")
-    if state in ("Doing", "Done") and not vibe_acceptance.modern(task):
-        raise VibeError("继续实施前须补齐 task_schema: 2 及验收记录；历史 Done 任务无需迁移")
+    if state in ("Doing", "Done") and not vibe_acceptance.current(task):
+        raise VibeError("继续实施前须采用task_schema: 3的Markdown并准备workspace Python验收；历史Done无需迁移")
     if state not in TASK_TRANSITIONS.get(task.status, ()):
         raise VibeError(f"{task_id} 不能从 {task.status} 转为 {state}")
     if state in ("Doing", "Done") and (fails := gate(root, task_id, ready=True)):
@@ -1043,15 +1045,10 @@ def task_update(root: Path, task_id: str, state: str, result: str | None, commit
         if repo in recorded and recorded[repo] != sha:
             raise VibeError(f"{task_id} 已登记 {repo} 的提交 {recorded[repo]}")
         recorded[repo] = sha
-    if state == "Done" and (fails := vibe_acceptance.check(task, "delivery")):
+    if state == "Done" and (fails := vibe_acceptance.check(task, "delivery", root=root)):
         raise VibeError(f"{task_id} 交付检查未通过：\n  - " + "\n  - ".join(fails))
     if state == "Done" and task.meta.get("task_kind") != "verification" and set(repos) - recorded.keys():
         raise VibeError(f"{task_id} 缺少提交号：{', '.join(sorted(set(repos) - recorded.keys()))}")
-    if state == "Done":
-        record, _ = vibe_acceptance.read_record(task)
-        for baseline in record.get("baselines", []):
-            if baseline.get("kind") == "new" and recorded.get(baseline.get("repo")) == baseline.get("commit"):
-                raise VibeError("新增测试基线必须单独提交，不能与最终业务提交相同")
     entry = set_meta(set_meta(task.text, "status", state), "updated", today())
     if vibe_acceptance.modern(task):
         entry = set_meta(entry, "acceptance_status", vibe_acceptance.summary(task))
@@ -1068,19 +1065,19 @@ def task_update(root: Path, task_id: str, state: str, result: str | None, commit
     write_task_list(task.path, text[:start] + entry + text[end:])
 
 
-def task_check(root: Path, task_id: str, phase: str) -> None:
+def task_check(root: Path, task_id: str, phase: str) -> Doc:
     """检查任务验收记录，绝不执行记录中的命令。"""
     task = _get(root, task_id)
     if not task.ticket:
         raise VibeError(f"{task_id} 不是任务")
-    if fails := vibe_acceptance.check(task, phase):
+    if fails := vibe_acceptance.check(task, phase, root=root):
         raise VibeError(f"{task_id} {phase} 检查未通过：\n  - " + "\n  - ".join(fails))
+    return task
 
 
 def task_acceptance(root: Path, task_id: str, result: str) -> str:
     """补跑验收后刷新汇总；保留实现状态与原业务提交。"""
-    task_check(root, task_id, "evidence")
-    task = _get(root, task_id)
+    task = task_check(root, task_id, "evidence")
     if not result.strip():
         raise VibeError("验收更新必须记录非空结果")
     state = vibe_acceptance.summary(task)
@@ -1109,7 +1106,7 @@ def task_finish(root: Path, trd_id: str, state: str, result: str) -> None:
     if state == "Passed":
         for task in tasks:
             if vibe_acceptance.modern(task):
-                if issues := vibe_acceptance.check(task, "evidence"):
+                if issues := vibe_acceptance.check(task, "evidence", root=root):
                     raise VibeError(f"{task.id} 验收证据无效：" + "；".join(issues))
                 if vibe_acceptance.summary(task) != "Passed":
                     raise VibeError(f"{task.id} 验收尚未全部通过，不能登记整体验证 Passed")
@@ -1460,9 +1457,9 @@ def main(argv=None) -> int:
     p.add_argument("--status", required=True, choices=TASK_STATUSES)
     p.add_argument("--result")
     p.add_argument("--commit", action="append", default=[], metavar="REPO=HASH")
-    p = sub.add_parser("task-check", help="检查验收计划、测试基线或交付证据，不执行测试命令")
+    p = sub.add_parser("task-check", help="检查Markdown计划、workspace测试准备或交付证据，不执行测试命令")
     p.add_argument("task_id")
-    p.add_argument("--phase", required=True, choices=("plan", "baseline", "delivery"))
+    p.add_argument("--phase", required=True, choices=("plan", "prepared", "delivery"))
     p = sub.add_parser("task-acceptance", help="补跑后更新验收状态，保持实现状态")
     p.add_argument("task_id")
     p.add_argument("--result", required=True)

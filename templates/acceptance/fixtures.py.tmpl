@@ -1,0 +1,51 @@
+"""workspace验收数据样式：目标显式许可，应用就绪后准备，失败也清理。"""
+import os
+import time
+from urllib import error, parse, request
+
+
+class NoRedirect(request.HTTPRedirectHandler):
+    """禁止就绪请求重定向到未确认的环境。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def load_config():
+    """仅接受明确许可的隔离测试环境，不记录凭证。"""
+    if os.environ.get("ACCEPTANCE_ENV") not in {"test", "acceptance"}:
+        raise RuntimeError("必须显式指定隔离测试环境ACCEPTANCE_ENV")
+    base = os.environ.get("ACCEPTANCE_BASE_URL", "")
+    url = parse.urlsplit(base)
+    allowed = {host.strip() for host in os.environ.get("ACCEPTANCE_ALLOWED_HOSTS", "").split(",") if host.strip()}
+    if (url.scheme not in {"http", "https"} or not url.hostname or url.hostname not in allowed
+            or url.username or url.password or url.query or url.fragment):
+        raise RuntimeError("目标地址不在本次获准的测试主机清单内，或包含凭证/查询参数")
+    path = os.environ.get("ACCEPTANCE_READY_PATH", "")
+    if not path.startswith("/") or path.startswith("//"):
+        raise RuntimeError("按实际应用配置ACCEPTANCE_READY_PATH相对就绪路径")
+    return {"base_url": base.rstrip("/"), "ready_path": path}
+
+
+def wait_ready(config):
+    """等待应用迁移并就绪；需要时按实际契约补充响应体判断。"""
+    opener = request.build_opener(NoRedirect())
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            with opener.open(config["base_url"] + config["ready_path"], timeout=2) as response:
+                if response.status == 200:
+                    return True
+        except (error.URLError, OSError):
+            time.sleep(0.2)
+    raise TimeoutError("应用未在限定时间内就绪；尚未准备场景数据")
+
+
+def prepare(config, state):
+    """按真实接口或隔离库创建数据，逐项将已创建ID写入state供失败清理。"""
+    raise NotImplementedError("拆任务时按场景实现数据创建，不得向生产库写入")
+
+
+def cleanup(config, state):
+    """只清理state中本次拥有的数据，创建到一半失败时同样可以调用。"""
+    raise NotImplementedError("拆任务时按依赖顺序实现清理；失败须有明确错误")

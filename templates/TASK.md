@@ -4,7 +4,7 @@
 id: {{ID}}
 title: {{TITLE_VALUE}}
 type: TASK
-task_schema: 2
+task_schema: 3
 task_kind: implementation
 status: Todo
 acceptance_status: Pending
@@ -19,26 +19,66 @@ result: ""
 
 ### 交付行为
 
-<!-- 写清完成后哪项行为可用、本项负责的范围；跨仓库时说明职责。引用已批准 TRD 和必要契约。纯验证任务改 task_kind 为 verification，repos 列被测仓库，不强制业务提交。 -->
+<!-- 引用已批准的需求及设计，写清范围与可用行为。repos列业务改动仓库；纯验证用verification列被测仓库，不制造业务提交。 -->
 
 ### 验收标准
 
-<!-- 每条写 - [ ] AC-01 条件、操作及可观察预期，编号在任务内唯一。勾选仅表示验收通过。拆任务时同时填 plans，不要求此时生成全部可执行代码。 -->
+#### AC-01：
 
-### 验收记录
+- 前置条件：
+- 操作：
+- 预期结果：
+- 验收方式：Python
+- 测试入口：
+- 执行命令：
+<!-- 每项验收有唯一AC编号；Python入口形如acceptance/TASK-001/test_api.py#AcceptanceTest.test_ac_01。人工或内部集成需写例外原因及具体步骤/入口，不冒充已实现的Python脚本。 -->
 
-<!-- 唯一 json acceptance 块为机器检查入口，详细字段和完整示例见 standards/30-任务拆解规范.md。 -->
-<!-- plans 每项包含 id、method(unit/integration/browser/manual/check)、entry、command、data、cleanup、environment、baseline。数据写创建/隔离/提交/清理入口，无需数据写原因。 -->
-<!-- baselines 先保留空，实施前补 id、kind(new/existing/manual)、repo、commit(自动化)或 reference(人工)、first_result、report。首次预期失败写 reason，受阻写 reason/recovery。新增测试及夹具单独提交；已有覆盖引用既有提交，不伪造历史。 -->
-<!-- runs 每项为 id、directory、command、executed_at(含时区)、versions(仓库:树或提交SHA)、result、report(相对路径或团队链接)。失败写 reason，受阻再写 recovery。results 每项 id、status、run，与验收标准一一对应；可复用运行记录。 -->
-<!-- delivery_versions 记录最终交付内容SHA；test_changes 写基线后测试修改、原因和评审核对，无变化明确说明。受阻保留原因与恢复条件，不标通过、不阻塞其他工作。 -->
-```json acceptance
-{
-  "plans": [],
-  "baselines": [],
-  "runs": [],
-  "results": [],
-  "delivery_versions": {},
-  "test_changes": ""
-}
-```
+### 测试数据准备
+
+- 数据内容：
+- 初始化入口：
+- 清理入口：
+- 隔离方式：
+- 初始化时机：
+- 就绪检查：
+- 执行环境：
+- 准备状态：
+<!-- 拆任务时实际编写workspace的测试和数据代码，不仅列文件名。入口形如acceptance/TASK-001/fixtures.py#prepare、#cleanup、#wait_ready。无数据时初始化/清理可写“不适用：具体原因”。受阻写受阻原因和恢复条件；不得留空代码却宣称已准备。 -->
+<!-- 应用先迁移建表并就绪，再创建本次数据；必须启动前写入的数据单列前置步骤。用独立ID隔离，失败也清理，禁止向生产库准备数据。 -->
+
+### 实施验证
+
+- 单元测试命令：
+<!-- 业务单元测试不执行workspace的待实现验收任务。必要内部集成保留；纯验证任务说明无需业务单测的原因。 -->
+
+### 交付版本
+
+- workspace：
+<!-- 执行后填写验收脚本所在workspace的提交或明确代码树SHA，并逐行填写repos里的业务仓库名：被测SHA。拆任务阶段不填假版本。 -->
+
+### 验收执行记录
+
+<!-- 实际执行后填写：
+#### RUN-01
+- 执行目录：
+- 执行命令：
+- 执行环境：
+- 执行时间：含时区的ISO时间
+- 脚本版本：workspace提交或代码树SHA
+- 业务仓库名：被测SHA
+- 结果：通过/失败/受阻
+- 证据：项目相对路径或团队HTTPS链接
+- 数据清理：实际结果；未创建数据时注明
+失败填原因；受阻填原因和恢复条件。同一次运行可供多个场景引用。
+-->
+
+### 逐项验收结果
+
+#### AC-01
+
+- 结果：待执行
+- 执行记录：
+
+### 测试变更说明
+
+<!-- 交付时说明验收测试变化、理由及评审核对；无变化也明确说明。无需测试基线、首次失败报告或独立测试提交。 -->

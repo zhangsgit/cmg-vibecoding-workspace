@@ -1,6 +1,5 @@
 """vibe.py 单元测试：python3 -m unittest discover tests -v"""
 import importlib.util
-import json
 import os
 import shutil
 import subprocess
@@ -602,14 +601,20 @@ class TicketWorkflowTest(Base):
     def test_resume_updates_one_task_and_retries_final_verification(self):
         self.ticket("TASK-001")
         self.ticket("TASK-002", covers=("TD-001-02",))
-        # 本用例继续验证原有恢复流程，新门禁使用完整证据；旧格式另有兼容回归。
-        from test_vibe_acceptance import acceptance_record
+        # 本用例继续验证原有恢复流程，新格式使用Markdown及实际存在的Python静态夹具。
+        from acceptance_markdown import acceptance_document, markdown_body, write_python_assets
         path = self.tmp / "tasks/TRD-001-tasks.md"
         text = path.read_text(encoding="utf-8").replace(
-            "type: TASK", "type: TASK\ntask_schema: 2\ntask_kind: implementation")
-        body = TASK_BODY.replace("- [ ] 可查询栏目", "- [ ] AC-01 可查询栏目")
-        body += "\n### 验收记录\n\n```json acceptance\n" + json.dumps(acceptance_record()) + "\n```\n"
-        path.write_text(text.replace(TASK_BODY, body), encoding="utf-8")
+            "type: TASK", "type: TASK\ntask_schema: 3\ntask_kind: implementation")
+        for ident in ("TASK-001", "TASK-002"):
+            write_python_assets(self.tmp, ident)
+        entries = vibe.task_entries(path, text)
+        for entry in reversed(entries):
+            body = markdown_body(acceptance_document(entry.id))
+            value = entry.text.replace(TASK_BODY, body)
+            start, end = entry.task_span
+            text = text[:start] + value + text[end:]
+        path.write_text(text, encoding="utf-8")
         early_finish = self.task_cli("task-finish", "TRD-001", "--status", "Passed", "--result", "全量通过")
         self.assertNotEqual(early_finish.returncode, 0, early_finish.stdout + early_finish.stderr)
 

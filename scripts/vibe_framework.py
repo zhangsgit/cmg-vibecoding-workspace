@@ -89,7 +89,7 @@ def match(pattern: str, path: str) -> bool:
 
 
 # 项目层路径：无论清单怎么写都归项目（seed 目标除外），升级永不触碰
-PROJECT_PATTERNS = ("docs/**", "tasks/**", "config/**", "repos.lock", "repos/**", ".vibe/**", "standards/local/**")
+PROJECT_PATTERNS = ("docs/**", "tasks/**", "acceptance/**", "config/**", "repos.lock", "repos/**", ".vibe/**", "standards/local/**")
 PROJECT_EXCEPTIONS = ("repos/README.md",)
 
 

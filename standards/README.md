@@ -50,7 +50,7 @@ VibeCoding 的默认流程为 PRD → TRD → 任务编排 → 代码生成。PR
 1. `/write-prd <需求>` 借助项目内的 `grill-me` 澄清并起草 PRD，由产品负责人批准。
 2. `/write-trd <PRD-ID>` 调研代码并起草 TRD，由技术负责人批准。
 3. `/to-task <TRD-ID>` 生成 `tasks/<TRD-ID>-tasks.md`，列出任务及依赖。
-4. `/implement <TRD-ID>` 确认采用任务清单并按依赖连续执行，也可用 `/implement <TASK-ID>` 单独执行一项。每项先准备并独立提交测试基线，以快速单元测试推进 `tdd`，集成测试用于验收；`code-review` 核对测试变更与逐项证据后提交业务实现。实现与验收分开记录，环境受阻留原因及恢复条件，不阻塞独立工作。全部实现完成后分别运行全量单测和集成验收。字段与示例见[任务拆解规范](30-任务拆解规范.md)。
+4. `/implement <TRD-ID>` 确认采用任务清单并按依赖连续执行，也可用 `/implement <TASK-ID>` 单独执行一项。拆任务时在workspace的 `acceptance/<TASK-ID>/` 准备Python验收脚本及数据初始化清理代码，任务正文使用Markdown，不要求测试基线或预先独立提交。实施阶段以业务单元测试推进`tdd`，默认测试不执行其他待实现验收；完成后显式运行当前TASK的脚本及必要内部集成或人工步骤，记录脚本workspace版本与业务版本。`code-review`核对脚本变更和逐项证据。实现与验收分开记录，环境受阻留原因及恢复条件，不阻塞独立工作。全部实现完成后运行全量单测、必要内部集成及已实现任务的workspace验收回归，不盲目执行待实现任务。字段与示例见[任务拆解规范](30-任务拆解规范.md)。
 
 Codex 中把 `/` 替换为美元符号。历史文档可继续读取和校验。
 
@@ -79,11 +79,11 @@ Codex 中把 `/` 替换为美元符号。历史文档可继续读取和校验。
 
 通过 `npx skills add` 安装用户级 `init-workspace`，在 Codex 打开新项目的空目录后调用 `$init-workspace <业务描述>`。入口自带启动脚本，自动获取固定发布版本，确认项目资料后原地生成并提交，继续在当前目录写 PRD。无需手工 clone 框架和切换项目。
 
-安装需要 Node.js 22.20+ 和可用的 Git；初始化需要 Python 3.9+ 与 Git。发布 `v1.7.0` 标签后执行：
+安装需要 Node.js 22.20+ 和可用的 Git；初始化需要 Python 3.9+ 与 Git。发布 `v2.0.0` 标签后执行：
 
 ```sh
 npx skills add \
-  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v1.7.0/.agents/skills/init-workspace \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.0.0/.agents/skills/init-workspace \
   -g -a codex
 ```
 
@@ -182,7 +182,7 @@ python3 scripts/vibe.py gate TRD-001 --ready         # 检查能否开始编排�
 python3 scripts/vibe.py init-project TRD-001 --check # 预检新建仓库
 python3 scripts/vibe.py tickets TRD-001               # 检查任务覆盖、依赖和验收状态
 python3 scripts/vibe.py task-check TASK-001 --phase plan # 核对验收计划
-python3 scripts/vibe.py task-check TASK-001 --phase baseline # 实现前检查基线
+python3 scripts/vibe.py task-check TASK-001 --phase prepared # 核对workspace脚本与数据代码
 python3 scripts/vibe.py task-check TASK-001 --phase delivery # 核对交付证据
 python3 scripts/vibe.py task-acceptance TASK-001 --result "补验结果" # Done 后补验
 python3 scripts/vibe.py trace                       # 查看需求、设计与任务关联
