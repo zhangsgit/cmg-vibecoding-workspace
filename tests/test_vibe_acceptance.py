@@ -147,6 +147,10 @@ class AcceptanceWorkflowTest(Base):
         self.check("plan", success=False, contains="恢复条件")
         self.record["data"]["恢复条件"] = "取得测试容器访问权限后运行"
         self.save()
+        self.check("prepared", success=False, contains="准备尚未完成")
+        self.record["data"].update(准备状态="已准备", 执行条件="受阻", 执行受阻原因="容器权限不足",
+                                   执行恢复条件="取得测试容器访问权限后运行")
+        self.save()
         self.check("prepared")
 
     def test_other_unprepared_task_does_not_block_current_task(self):
@@ -236,9 +240,10 @@ class AcceptanceWorkflowTest(Base):
 
     def test_shared_run_partial_results_and_recovery(self):
         scenario = copy.deepcopy(self.record["scenarios"][0])
-        scenario.update(id="AC-02", title="真实第三方联调", 验收方式="人工", 测试入口="浏览器固定操作步骤",
+        scenario.update(id="AC-02", title="真实第三方联调", 验收方式="人工", 测试入口="acceptance/TASK-001/manual.md#AC-02",
                         执行命令="人工执行登录跳转并核对me", 例外原因="真实租户登录需要人工浏览器交互")
         self.record["scenarios"].append(scenario)
+        self.write_manual("AC-02")
         run = copy.deepcopy(self.record["runs"][0])
         run.update(id="RUN-02", 结果="受阻", 原因="无租户", 恢复条件="取得租户后补验")
         self.record["runs"].append(run)
@@ -251,7 +256,7 @@ class AcceptanceWorkflowTest(Base):
         self.check()
 
     def test_manual_exception_needs_reason_and_verification_needs_no_business_commit(self):
-        self.record["scenarios"][0].update(验收方式="人工", 测试入口="固定视觉检查步骤", 执行命令="人工检查亮暗主题")
+        self.record["scenarios"][0].update(验收方式="人工", 测试入口="acceptance/TASK-001/manual.md#AC-01", 执行命令="人工检查亮暗主题")
         self.record["data"].update(初始化入口="人工创建测试账号", 清理入口="人工删除本次账号", 就绪检查="人工检查登录页可访问")
         self.record["unit"] = "不适用：纯人工验收，无业务代码修改"
         self.save(kind="verification")
@@ -259,9 +264,16 @@ class AcceptanceWorkflowTest(Base):
         self.record["scenarios"][0]["例外原因"] = "视觉布局由人工观察"
         self.save(kind="verification")
         shutil.rmtree(self.tmp / "acceptance")
+        self.write_manual("AC-01")
         self.check("prepared")
         result = self.cli("task-update", "TASK-001", "--status", "Done", "--result", "人工验收完成")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def write_manual(self, scene):
+        """人工验收夹具也必须是可重复执行的实际步骤文件。"""
+        self.write("acceptance/TASK-001/manual.md", f"# 固定人工检查\n\n## {scene}\n\n"
+            "1. 使用专用测试账号打开页面，检查亮色主题下操作及结果。\n"
+            "2. 切换暗色主题重复操作，核对布局和内容均可读并记录观察。\n")
 
     def test_duplicate_fields_and_unknown_schema_report_without_traceback(self):
         path = self.save()

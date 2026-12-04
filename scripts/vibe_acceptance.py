@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import re
 
+import vibe_preparation
+
 SCHEMA = "3"
 STATUSES = ("Pending", "Passed", "Partial", "Blocked", "Failed")
 HASH = re.compile(r"[0-9a-fA-F]{7,64}")
@@ -90,7 +92,7 @@ def _read_markdown(doc) -> tuple[dict, list[str]]:
                       "action": fields.get("操作", ""), "expected": fields.get("预期结果", ""),
                       "method": METHOD_NAMES.get(fields.get("验收方式"), ""),
                       "entry": fields.get("测试入口", ""), "command": fields.get("执行命令", ""),
-                      "exception": fields.get("例外原因", ""), "data": data.get("数据内容", ""),
+                      "exception": fields.get("例外原因", ""), "internal_entries": fields.get("内部测试入口", ""), "data": data.get("数据内容", ""),
                       "cleanup": data.get("清理入口", ""), "environment": data.get("执行环境", "")})
     runs = []
     for ident, _, fields in _numbered(sections.get("验收执行记录", ""), "RUN", issues):
@@ -286,10 +288,12 @@ def check(doc, phase: str = "plan", *, root: Path | None = None) -> list[str]:
                 _required(plan, ("exception",), ident + " 非Python验收", issues)
         data = record["_data"]
         _required(data, ("数据内容", "初始化入口", "清理入口", "隔离方式", "初始化时机", "就绪检查", "执行环境", "准备状态"), "测试数据准备", issues)
-        if data.get("准备状态") not in ("已准备", "受阻"):
-            issues.append("准备状态须为已准备或受阻")
+        if data.get("准备状态") not in ("已准备", "未完成", "待确认", "受阻"):
+            issues.append("准备状态须为已准备、未完成或待确认；旧受阻状态须先区分准备和执行")
         if data.get("准备状态") == "受阻":
             _required(data, ("受阻原因", "恢复条件"), "测试数据准备", issues)
+        if data.get("执行条件") == "受阻":
+            _required(data, ("执行受阻原因", "执行恢复条件"), "执行条件", issues)
         _required(record["_implementation"], ("单元测试命令",), "实施验证", issues)
     else:
         section = re.search(r"^## 验收标准[ \t]*\n(.*?)(?=^## |\Z)", doc.clean, re.M | re.S)
@@ -306,10 +310,25 @@ def check(doc, phase: str = "plan", *, root: Path | None = None) -> list[str]:
         return issues + ["未完成旧任务须迁移到task_schema: 3再检查测试准备"]
     if current(doc):
         workspace = root or doc.path.parent.parent
+        if phase == "prepared" and record["_data"].get("准备状态") != "已准备":
+            issues.append("验收准备尚未完成：先补齐测试及夹具，或解决待确认方案；执行环境受阻请单独记录执行条件")
         for ident, plan in plans.items():
             if plan.get("method") == "python":
                 _python_entry(workspace, plan.get("entry", ""), ident, issues)
-        if any(plan.get("method") == "python" for plan in plans.values()):
+            elif plan.get("method") == "manual":
+                vibe_preparation.manual_entry(workspace, plan.get("entry", ""), ident, issues)
+            elif plan.get("method") == "internal":
+                # 执行驱动与实际内部用例分别核对；说明文字不能充当用例。
+                value = plan.get("entry", "")
+                if value.partition('#')[0].endswith('.py'):
+                    _python_entry(workspace, value, ident, issues)
+                elif not plan.get("internal_entries"):
+                    vibe_preparation.internal_entries(workspace, value, doc.meta.get("repos", []), ident, _python_entry, issues)
+            if plan.get("internal_entries") or plan.get("method") == "internal":
+                value = plan.get("internal_entries", "")
+                if value or plan.get("entry", "").partition('#')[0].endswith('.py'):
+                    vibe_preparation.internal_entries(workspace, value, doc.meta.get("repos", []), ident, _python_entry, issues)
+        if any(plan.get("method") in ("python", "internal") for plan in plans.values()):
             for field in ("初始化入口", "清理入口", "就绪检查"):
                 _python_entry(workspace, record["_data"].get(field, ""), field, issues,
                               optional=field != "就绪检查")

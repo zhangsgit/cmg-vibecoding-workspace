@@ -31,7 +31,7 @@ result: ""
 - 验收方式：Python
 - 测试入口：
 - 执行命令：
-<!-- 每项验收有唯一AC编号；Python入口形如acceptance/TASK-001/test_api.py#AcceptanceTest.test_ac_01。人工或内部集成需写例外原因及具体步骤/入口，不冒充已实现的Python脚本。 -->
+<!-- 每项验收有唯一AC编号；Python入口形如acceptance/TASK-001/test_api.py#AcceptanceTest.test_ac_01。人工或内部集成需写例外原因。人工入口形如acceptance/TASK-001/manual.md#AC-01；内部集成补“内部测试入口：acceptance/TASK-001/java/FlowIT.java#FlowIT.test_ac_01”，多个用中文分号分隔。每个用例须实际编写，不能只引用Python驱动或待办。 -->
 
 ### 测试数据准备
 
@@ -42,8 +42,9 @@ result: ""
 - 初始化时机：
 - 就绪检查：
 - 执行环境：
-- 准备状态：
-<!-- 拆任务时实际编写workspace的测试和数据代码，不仅列文件名。入口形如acceptance/TASK-001/fixtures.py#prepare、#cleanup、#wait_ready。无数据时初始化/清理可写“不适用：具体原因”。受阻写受阻原因和恢复条件；不得留空代码却宣称已准备。 -->
+- 准备状态：未完成
+- 执行条件：待检查
+<!-- 拆任务时实际编写workspace的测试和数据代码，不仅列文件名。入口形如acceptance/TASK-001/fixtures.py#prepare、#cleanup、#wait_ready。无数据时初始化/清理可写“不适用：具体原因”。准备状态为已准备/未完成/待确认，后两者不能通过prepared。环境缺少仅记执行条件受阻，另填执行受阻原因、执行恢复条件，不代表测试没写完。不得把无运行报告当未准备。 -->
 <!-- 应用先迁移建表并就绪，再创建本次数据；必须启动前写入的数据单列前置步骤。用独立ID隔离，失败也清理，禁止向生产库准备数据。 -->
 
 ### 实施验证

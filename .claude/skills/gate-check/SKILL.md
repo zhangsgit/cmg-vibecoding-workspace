@@ -10,3 +10,5 @@ argument-hint: <PRD-ID、TRD-ID 或 TASK-ID>
 
 1. 运行 `python3 scripts/vibe.py gate $ARGUMENTS`。检查能否进入下一步时加 `--ready`。
 2. 按对应规范核对机器无法判断的内容，给出结论、阻塞项和处理人。PRD 或 TRD 可以送审时转述脚本输出的人工审批命令。任务报告前置任务和是否可实施。
+
+任务prepared核对实际Python/Java内部用例及夹具和Markdown人工步骤。驱动存在而被调用例缺失仍失败；未完成/待确认退回拆解，第三方/权限受阻仅记执行条件，不把未运行当未准备。
