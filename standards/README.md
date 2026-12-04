@@ -79,11 +79,11 @@ Codex 中把 `/` 替换为美元符号。历史文档可继续读取和校验。
 
 通过 `npx skills add` 安装用户级 `init-workspace`，在 Codex 打开新项目的空目录后调用 `$init-workspace <业务描述>`。入口自带启动脚本，自动获取固定发布版本，确认项目资料后原地生成并提交，继续在当前目录写 PRD。无需手工 clone 框架和切换项目。
 
-安装需要 Node.js 22.20+ 和可用的 Git；初始化需要 Python 3.9+ 与 Git。发布 `v2.1.0` 标签后执行：
+安装需要 Node.js 22.20+ 和可用的 Git；初始化需要 Python 3.9+ 与 Git。发布 `v2.2.0` 标签后执行：
 
 ```sh
 npx skills add \
-  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.1.0/.agents/skills/init-workspace \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.2.0/.agents/skills/init-workspace \
   -g -a codex
 ```
 

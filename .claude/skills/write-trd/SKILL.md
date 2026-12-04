@@ -8,6 +8,8 @@ argument-hint: <PRD-ID 或 TRD-ID>
 
 输入：$ARGUMENTS
 
+新文档以实际业务名称填写 `title`，正文标题使用「业务名称 · 技术设计」，例如「会员订阅改造 · 技术设计」。编号保留在元数据、文件名和关联引用中，不作为唯一标题。既有已批准文档不因标题样式调整而修改。
+
 1. **确定文档。** PRD-ID 用于起草；若该 PRD 已有待续写的 TRD，先定位并复用，有多个候选才确认目标。TRD-ID 用于修订原文档，从 `refs` 找到唯一上游 PRD。统一运行 `python3 scripts/vibe.py gate <PRD-ID> --ready`。只修订 `Draft` 或 `InReview`；已批准的 TRD 先由人类 reopen。
 2. **核对仓库。** 读取项目概览、项目补充规范、[TRD 规范](../../../standards/20-TRD规范.md)、`config/project.yaml` 和 `config/repositories.yaml`，按实际拓扑逐仓确认。
    - 单仓业务代码走 `hub` 的 `apps/`。独立迭代仓按配置定位，缺少本地代码时用 `/repo-sync <仓库名>` 准备，只作调研；读仓库的 `AGENTS.md` 后核对代码、技术栈和验证命令。

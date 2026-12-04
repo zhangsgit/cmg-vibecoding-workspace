@@ -9,7 +9,7 @@ refs: [{{REFS}}]
 updated: {{DATE}}
 ---
 
-# {{ID}}：{{TITLE}}
+# {{TITLE}} · 产品需求
 
 ## 背景与目标
 

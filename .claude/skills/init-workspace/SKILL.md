@@ -10,11 +10,11 @@ argument-hint: [业务需求、项目名称或英文标识]
 
 ## 安装入口
 
-用户级安装统一使用 `npx skills add`，安装需要 Node.js 22.20+ 和可用的 Git。发布 `v2.1.0` 标签后，Codex 用户执行：
+用户级安装统一使用 `npx skills add`，安装需要 Node.js 22.20+ 和可用的 Git。发布 `v2.2.0` 标签后，Codex 用户执行：
 
 ```sh
 npx skills add \
-  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.1.0/.agents/skills/init-workspace \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.2.0/.agents/skills/init-workspace \
   -g -a codex
 ```
 

@@ -11,7 +11,7 @@ repos: []
 updated: {{DATE}}
 ---
 
-# {{ID}}：{{TITLE}}
+# {{TITLE}} · 技术设计
 
 <!-- 遵循 standards/20-TRD规范.md；按以下顺序保留适用章节，不适用的直接删除。 -->
 
