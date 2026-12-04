@@ -178,6 +178,11 @@ class Doc:
         return as_list(self.meta.get("blocked_by"))
 
     @property
+    def acceptance_blockers(self) -> list:
+        """只有依赖前置验收结论时填写，与实现完成依赖分开。"""
+        return as_list(self.meta.get("acceptance_blocked_by"))
+
+    @property
     def lite(self) -> bool:
         return self.meta.get("track") == "lite"
 
@@ -485,6 +490,8 @@ def ticket_issues(doc: Doc, ids: dict[str, Doc], *, require_complete: bool = Fal
     for field_name in ("repos", "covers", "blocked_by"):
         if not isinstance(doc.meta.get(field_name), list):
             issues.append(f"{field_name} 必须使用列表")
+    if "acceptance_blocked_by" in doc.meta and not isinstance(doc.meta["acceptance_blocked_by"], list):
+        issues.append("acceptance_blocked_by 必须使用列表")
     repos = as_list(doc.meta.get("repos"))
     if not (require_complete or doc.refs or repos or doc.covers or doc.blockers):
         return issues
@@ -502,7 +509,7 @@ def ticket_issues(doc: Doc, ids: dict[str, Doc], *, require_complete: bool = Fal
             issues.append(f"仓库超出 {trd.id} 范围：{', '.join(outside_repos)}")
         if outside_designs:
             issues.append(f"设计项不属于 {trd.id}：{', '.join(outside_designs)}")
-    for blocker in doc.blockers:
+    for blocker in dict.fromkeys([*doc.blockers, *doc.acceptance_blockers]):
         dependency = ids.get(blocker)
         if not dependency:
             issues.append(f"阻塞任务 {blocker} 不存在")
@@ -529,7 +536,7 @@ def ticket_cycles(docs: list[Doc]) -> list[tuple[Doc, list[str]]]:
             groups.setdefault(doc.refs[0], {})[doc.id] = doc
     cycles = []
     for group in groups.values():
-        graph = {doc.id: [ref for ref in doc.blockers if ref in group] for doc in group.values()}
+        graph = {doc.id: [ref for ref in [*doc.blockers, *doc.acceptance_blockers] if ref in group] for doc in group.values()}
         try:
             TopologicalSorter(graph).prepare()
         except CycleError as exc:
@@ -741,8 +748,16 @@ def ticket_batch(root: Path, trd_id: str, docs: list[Doc], ids: dict[str, Doc]) 
 
 
 def pending_blockers(doc: Doc, ids: dict[str, Doc]) -> list[str]:
-    """返回尚未完成的前置任务。调用方先校验依赖图。"""
-    return [ref for ref in doc.blockers if ids[ref].status != "Done"]
+    """区分实现依赖与验收结论依赖，调用方先校验依赖图。"""
+    pending = [f"{ref} 尚未 Done" for ref in doc.blockers if ids[ref].status != "Done"]
+    for ref in doc.acceptance_blockers:
+        dependency = ids[ref]
+        if dependency.status != "Done" or vibe_acceptance.summary(dependency) != "Passed":
+            pending.append(f"{ref} 验收未通过")
+        elif vibe_acceptance.check(dependency, "evidence", root=dependency.path.parent.parent):
+            # 不只信任缓存状态；场景、证据或被测版本变化后不能继续放行。
+            pending.append(f"{ref} 验收证据无效")
+    return pending
 
 
 def gate(root: Path, doc_id: str, *, ready: bool = False) -> list[str]:
@@ -758,10 +773,10 @@ def gate(root: Path, doc_id: str, *, ready: bool = False) -> list[str]:
         if doc.status not in ("Todo", "Doing"):
             fails.append(f"{doc.id} 当前状态为 {doc.status}，不能开始或继续实施")
         if not fails:
-            fails.extend(f"前置任务 {ref} 尚未 Done" for ref in pending_blockers(doc, ids))
+            fails.extend(f"前置任务 {reason}" for reason in pending_blockers(doc, ids))
             fails.extend(task_init_waits(root, doc, ids[doc.refs[0]]))
             if vibe_acceptance.current(doc):
-                fails.extend(vibe_acceptance.check(doc, "prepared", root=root))
+                fails.extend(vibe_acceptance.check(doc, "plan", root=root))
         return fails
     fails = [i.split(": ", 1)[1] for i in lint(root) if i.startswith(str(doc.path.relative_to(root)) + ":")]
     if ready:
@@ -1029,7 +1044,7 @@ def task_update(root: Path, task_id: str, state: str, result: str | None, commit
     if task.task_span is None:
         raise VibeError(f"{task_id} 不是任务文档中的任务")
     if state in ("Doing", "Done") and not vibe_acceptance.current(task):
-        raise VibeError("继续实施前须采用task_schema: 3的Markdown并准备workspace Python验收；历史Done无需迁移")
+        raise VibeError("继续实施前须采用task_schema: 3的Markdown并明确按任务选择的验收计划；历史Done无需迁移")
     if state not in TASK_TRANSITIONS.get(task.status, ()):
         raise VibeError(f"{task_id} 不能从 {task.status} 转为 {state}")
     if state in ("Doing", "Done") and (fails := gate(root, task_id, ready=True)):
@@ -1457,7 +1472,7 @@ def main(argv=None) -> int:
     p.add_argument("--status", required=True, choices=TASK_STATUSES)
     p.add_argument("--result")
     p.add_argument("--commit", action="append", default=[], metavar="REPO=HASH")
-    p = sub.add_parser("task-check", help="检查Markdown计划、workspace测试准备或交付证据，不执行测试命令")
+    p = sub.add_parser("task-check", help="检查按任务选择的验收计划、准备或交付证据，不执行测试命令")
     p.add_argument("task_id")
     p.add_argument("--phase", required=True, choices=("plan", "prepared", "delivery"))
     p = sub.add_parser("task-acceptance", help="补跑后更新验收状态，保持实现状态")

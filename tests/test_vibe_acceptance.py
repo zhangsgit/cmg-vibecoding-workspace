@@ -94,7 +94,7 @@ class AcceptanceWorkflowTest(Base):
         self.check("plan")
         self.check("prepared", success=False)
         result = self.cli("task-update", "TASK-001", "--status", "Doing")
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         write_python_assets(self.tmp)
         fixture.write_text("def prepare(:\n")
         self.check("prepared", success=False)
@@ -141,13 +141,14 @@ class AcceptanceWorkflowTest(Base):
             self.save()
             self.check("prepared", success=False)
 
-    def test_environment_blocker_requires_recovery_but_real_scripts_allow_prepared(self):
+    def test_environment_blocker_requires_recovery_and_blocks_data_readiness(self):
         self.record["data"].update(准备状态="受阻", 受阻原因="容器权限不足")
         self.save()
         self.check("plan", success=False, contains="恢复条件")
         self.record["data"]["恢复条件"] = "取得测试容器访问权限后运行"
         self.save()
-        self.check("prepared")
+        self.check("plan")
+        self.check("prepared", success=False, contains="测试数据尚未准备完成")
 
     def test_other_unprepared_task_does_not_block_current_task(self):
         record = acceptance_document("TASK-002")
@@ -159,6 +160,49 @@ class AcceptanceWorkflowTest(Base):
         result = self.cli("task-update", "TASK-001", "--status", "Doing")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.tmp / "acceptance/TASK-002").exists())
+
+    def test_acceptance_dependency_blocks_until_pass_but_implementation_dependency_can_continue(self):
+        self.record["results"][0]["结果"] = "受阻"
+        self.record["runs"][0].update(结果="受阻", 原因="数据库不可达", 恢复条件="恢复测试数据库后补验")
+        self.save()
+        self.assertEqual(self.done().returncode, 0)
+        path = self.tmp / "tasks/TRD-001-tasks.md"
+        record = acceptance_document("TASK-002")
+        text = "\n## TASK-002：消费前置结果\n\n" + fm(
+            id="TASK-002", title="后续任务", type="TASK", task_schema="3", task_kind="implementation", status="Todo",
+            owner="orchestrator", repos=["demo-backend"], covers=["TD-001-01"], blocked_by=["TASK-001"],
+            acceptance_blocked_by=["TASK-001"], updated="2026-12-04", commits=[])
+        path.write_text(path.read_text() + text + "\n" + markdown_body(record))
+        self.assertNotEqual(self.cli("task-update", "TASK-002", "--status", "Doing").returncode, 0)
+        self.assertIn("TASK-001 验收未通过", self.cli("tickets", "TRD-001").stdout)
+        path.write_text(path.read_text().replace("acceptance_blocked_by: [TASK-001]", "acceptance_blocked_by: []"))
+        result = self.cli("task-update", "TASK-002", "--status", "Doing")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        path.write_text(path.read_text().replace("acceptance_blocked_by: []", "acceptance_blocked_by: [TASK-001]"))
+        self.record["results"][0]["结果"] = "通过"
+        self.record["runs"][0]["结果"] = "通过"
+        self.edit_record()
+        self.assertEqual(self.cli("task-acceptance", "TASK-001", "--result", "补验通过").returncode, 0)
+        result = self.cli("task-update", "TASK-002", "--status", "Doing")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        self.record["runs"][0]["demo-backend"] = "f" * 40
+        self.edit_record()
+        result = self.cli("task-update", "TASK-002", "--status", "Doing")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("验收证据无效", result.stderr)
+
+    def test_acceptance_dependencies_validate_reference_type_and_cycles(self):
+        path = self.save()
+        original = path.read_text()
+        for value in ("TASK-999", "PRD-001", "TASK-001"):
+            with self.subTest(dependency=value):
+                path.write_text(original.replace("blocked_by: []", f"blocked_by: []\nacceptance_blocked_by: [{value}]"))
+                self.assertNotEqual(self.cli("tickets", "TRD-001").returncode, 0)
+        path.write_text(original.replace("blocked_by: []", "blocked_by: []\nacceptance_blocked_by: TASK-001"))
+        result = self.cli("tickets", "TRD-001")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("acceptance_blocked_by 必须使用列表", result.stdout)
 
     def test_complete_markdown_evidence_delivers_without_separate_test_commit(self):
         self.check()
@@ -250,18 +294,24 @@ class AcceptanceWorkflowTest(Base):
         self.save()
         self.check()
 
-    def test_manual_exception_needs_reason_and_verification_needs_no_business_commit(self):
+    def test_manual_acceptance_needs_no_exception_or_business_commit(self):
         self.record["scenarios"][0].update(验收方式="人工", 测试入口="固定视觉检查步骤", 执行命令="人工检查亮暗主题")
         self.record["data"].update(初始化入口="人工创建测试账号", 清理入口="人工删除本次账号", 就绪检查="人工检查登录页可访问")
         self.record["unit"] = "不适用：纯人工验收，无业务代码修改"
         self.save(kind="verification")
-        self.check("plan", success=False, contains="例外原因")
-        self.record["scenarios"][0]["例外原因"] = "视觉布局由人工观察"
-        self.save(kind="verification")
+        self.check("plan")
         shutil.rmtree(self.tmp / "acceptance")
         self.check("prepared")
         result = self.cli("task-update", "TASK-001", "--status", "Done", "--result", "人工验收完成")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_material_version_names_review_steps_without_claiming_a_script_exists(self):
+        self.record["scenarios"][0].update(验收方式="代码评审", 测试入口="配置差异评审清单", 执行命令="逐项核对清单")
+        self.record["data"] = {"数据内容": "不适用：配置评审无需数据库或服务"}
+        self.record["runs"][0]["材料版本"] = self.record["runs"][0].pop("脚本版本")
+        self.save(kind="verification")
+        shutil.rmtree(self.tmp / "acceptance")
+        self.check("delivery")
 
     def test_duplicate_fields_and_unknown_schema_report_without_traceback(self):
         path = self.save()

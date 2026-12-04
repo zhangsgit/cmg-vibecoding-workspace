@@ -12,11 +12,12 @@ STATUSES = ("Pending", "Passed", "Partial", "Blocked", "Failed")
 HASH = re.compile(r"[0-9a-fA-F]{7,64}")
 BLOCK = re.compile(r"^```json acceptance[ \t]*\n(.*?)^```[ \t]*$", re.M | re.S)
 STATE_NAMES = {"待执行": "Pending", "通过": "Passed", "失败": "Failed", "受阻": "Blocked"}
-METHOD_NAMES = {"Python": "python", "人工": "manual", "内部集成": "internal"}
+METHOD_NAMES = {"Python": "python", "人工": "manual", "内部集成": "internal",
+                "代码评审": "review", "单元测试": "unit", "浏览器自动化": "browser"}
 
 
 def current(doc) -> bool:
-    """只对新格式要求拆任务时准备workspace验收代码。"""
+    """识别使用 Markdown 场景和验收记录的任务。"""
     return str(doc.meta.get("task_schema", "")) == SCHEMA
 
 
@@ -91,11 +92,13 @@ def _read_markdown(doc) -> tuple[dict, list[str]]:
                       "method": METHOD_NAMES.get(fields.get("验收方式"), ""),
                       "entry": fields.get("测试入口", ""), "command": fields.get("执行命令", ""),
                       "exception": fields.get("例外原因", ""), "data": data.get("数据内容", ""),
+                      "rationale": fields.get("选择依据", ""), "evidence_requirement": fields.get("证据要求", ""),
+                      "data_dependency": fields.get("数据依赖") or "使用任务数据",
                       "cleanup": data.get("清理入口", ""), "environment": data.get("执行环境", "")})
     runs = []
     for ident, _, fields in _numbered(sections.get("验收执行记录", ""), "RUN", issues):
         versions = {repo: fields[repo] for repo in doc.meta.get("repos", []) if repo in fields}
-        versions["workspace"] = fields.get("脚本版本", "")
+        versions["workspace"] = fields.get("材料版本", fields.get("脚本版本", ""))
         runs.append({"id": ident, "directory": fields.get("执行目录", ""),
                      "command": fields.get("执行命令", ""), "environment": fields.get("执行环境", ""),
                      "executed_at": fields.get("执行时间", ""), "versions": versions,
@@ -151,6 +154,18 @@ def _required(row: dict, keys: tuple[str, ...], context: str, issues: list[str])
                      "title": "场景标题", "environment": "执行环境", "report": "证据",
                      "data_cleanup": "数据清理", "test_changes": "测试变更说明"}.get(key, key)
             issues.append(f"{context} 缺少 {label}")
+
+
+def _not_applicable(value: str) -> bool:
+    """不适用必须附有效原因，避免用空值或占位内容绕过准备检查。"""
+    match = re.fullmatch(r"不适用[：:]\s*(\S.*?)\s*", value)
+    return bool(match and match[1] not in ("待填写", "TODO", "执行后填写"))
+
+
+def _uses_data(plan: dict, data: dict) -> bool:
+    """场景默认继承任务数据，无数据依赖必须明确说明原因。"""
+    return not (_not_applicable(plan.get("data_dependency", "使用任务数据"))
+                or _not_applicable(data.get("数据内容", "")))
 
 
 def _versions(value, repos: list, context: str, issues: list[str]) -> dict:
@@ -220,7 +235,7 @@ def _body_skips(node) -> bool:
 
 def _python_entry(root: Path, value: str, context: str, issues: list[str], *, optional: bool = False) -> None:
     """静态读取局部文件和函数AST，拒绝越界、符号链接及明显占位代码。"""
-    if optional and re.fullmatch(r"不适用[：:].+", value):
+    if optional and _not_applicable(value):
         return
     name, separator, qualified = value.partition("#")
     relative = Path(name)
@@ -281,15 +296,29 @@ def check(doc, phase: str = "plan", *, root: Path | None = None) -> list[str]:
         for ident, plan in plans.items():
             _required(plan, ("title", "conditions", "action", "expected", "entry", "command"), ident, issues)
             if plan.get("method") not in METHOD_NAMES.values():
-                issues.append(f"{ident} 验收方式须为Python/人工/内部集成")
-            if plan.get("method") != "python":
-                _required(plan, ("exception",), ident + " 非Python验收", issues)
+                issues.append(f"{ident} 验收方式须为" + "/".join(METHOD_NAMES))
+            # 兼容已发布的 schema 3。新栏目一旦填写，仍拒绝空占位。
+            for field in ("rationale", "evidence_requirement"):
+                if plan.get(field):
+                    _required(plan, (field,), ident, issues)
+            dependency = plan.get("data_dependency", "使用任务数据")
+            if dependency != "使用任务数据" and not _not_applicable(dependency):
+                issues.append(f"{ident} 数据依赖须为使用任务数据或不适用：具体原因")
         data = record["_data"]
-        _required(data, ("数据内容", "初始化入口", "清理入口", "隔离方式", "初始化时机", "就绪检查", "执行环境", "准备状态"), "测试数据准备", issues)
-        if data.get("准备状态") not in ("已准备", "受阻"):
-            issues.append("准备状态须为已准备或受阻")
+        _required(data, ("数据内容",), "测试数据准备", issues)
+        no_data = _not_applicable(data.get("数据内容", ""))
+        if not no_data:
+            _required(data, ("初始化入口", "清理入口", "隔离方式", "初始化时机", "就绪检查", "执行环境", "准备状态"), "测试数据准备", issues)
+        if not no_data and data.get("准备状态") not in ("待准备", "已准备", "受阻"):
+            issues.append("准备状态须为待准备、已准备或受阻")
         if data.get("准备状态") == "受阻":
             _required(data, ("受阻原因", "恢复条件"), "测试数据准备", issues)
+        if not no_data and data.get("准备状态") != "已准备" and phase != "plan":
+            # 计划允许后续准备，受阻交接也保留真实状态；通过记录不能跳过准备。
+            states = {row["id"]: row.get("status") for row in record.get("results", [])}
+            if any(_uses_data(plan, data) and (phase == "prepared" or states.get(ident) != "Blocked")
+                   for ident, plan in plans.items()):
+                issues.append("测试数据尚未准备完成，验收前须完成适用准备")
         _required(record["_implementation"], ("单元测试命令",), "实施验证", issues)
     else:
         section = re.search(r"^## 验收标准[ \t]*\n(.*?)(?=^## |\Z)", doc.clean, re.M | re.S)
@@ -306,13 +335,20 @@ def check(doc, phase: str = "plan", *, root: Path | None = None) -> list[str]:
         return issues + ["未完成旧任务须迁移到task_schema: 3再检查测试准备"]
     if current(doc):
         workspace = root or doc.path.parent.parent
-        for ident, plan in plans.items():
-            if plan.get("method") == "python":
-                _python_entry(workspace, plan.get("entry", ""), ident, issues)
-        if any(plan.get("method") == "python" for plan in plans.values()):
-            for field in ("初始化入口", "清理入口", "就绪检查"):
+        results = _rows(record, "results", issues) if phase in ("evidence", "delivery") else {}
+        # 环境受阻可以交接实现；只豁免受阻场景的文件准备，不豁免其证据记录。
+        python_plans = {ident: plan for ident, plan in plans.items()
+                        if plan.get("method") == "python" and results.get(ident, {}).get("status") != "Blocked"}
+        for ident, plan in python_plans.items():
+            _python_entry(workspace, plan.get("entry", ""), ident, issues)
+        if python_plans:
+            data = record["_data"]
+            fields = ["就绪检查"]
+            if any(_uses_data(plan, data) for plan in python_plans.values()):
+                fields += ["初始化入口", "清理入口"]
+            for field in fields:
                 _python_entry(workspace, record["_data"].get(field, ""), field, issues,
-                              optional=field != "就绪检查")
+                              optional=True)
     if phase == "prepared":
         return issues
     return issues + _evidence(doc, record, plans, phase)
@@ -342,7 +378,7 @@ def _evidence(doc, record: dict, plans: dict, phase: str) -> list[str]:
             issues.append(f"{ident} 执行时间须为含时区的ISO时间")
         _versions(run.get("versions"), repos, ident, issues)
         if current(doc) and "workspace" not in run.get("versions", {}):
-            issues.append(f"{ident} 缺少workspace脚本版本")
+            issues.append(f"{ident} 缺少workspace验收材料版本")
         if run.get("result") not in ("Passed", "Failed", "Blocked"):
             issues.append(f"{ident} 执行结果无效")
         if run.get("result") in ("Failed", "Blocked"):

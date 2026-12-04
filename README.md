@@ -29,11 +29,11 @@ Claude Code 与 Codex 共用同一套规范、Agent 和 Skills。Claude Code 用
 3. 按提示确认名称、简介、两位负责人和当前目录。入口检查 Python 与 Git，自动缓存确定的框架发布版本，在当前目录创建工作区并完成首次本地提交。
 4. 在当前项目继续 `$write-prd`。新工作区自带后续研发 Skills，初始化入口只安装在用户级目录。加入已有项目时，直接打开团队提供的 hub。
 
-发布 `v2.0.0` 标签后，执行以下命令安装到用户级目录，供 Codex 使用：
+发布 `v2.1.0` 标签后，执行以下命令安装到用户级目录，供 Codex 使用：
 
 ```sh
 npx skills add \
-  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.0.0/.agents/skills/init-workspace \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.1.0/.agents/skills/init-workspace \
   -g -a codex
 ```
 
@@ -93,7 +93,7 @@ AI 按 PRD 规范评审，门禁通过后登记产品负责人的批准。只想
 /to-task TRD-001
 ```
 
-生成Markdown任务文档 `tasks/TRD-001-tasks.md`，并在workspace的 `acceptance/<TASK-ID>/` 实际准备Python验收脚本及数据初始化、清理代码。每项记录目标仓库、验收场景、依赖和执行状态。用 `python3 scripts/vibe.py tickets TRD-001` 查看任务覆盖情况和当前可开工项。
+生成 Markdown 任务文档 `tasks/TRD-001-tasks.md`，逐项明确场景、预期结果、验收方式和证据要求。代码评审、单元测试、浏览器自动化、人工检查、内部集成或 Python 脚本按任务选择并可组合，测试数据与脚本按需准备。每项记录目标仓库、实现依赖及验收结论依赖和执行状态。用 `python3 scripts/vibe.py tickets TRD-001` 查看任务覆盖情况和当前可开工项。
 
 ### 3.5 准备代码仓库
 
@@ -107,7 +107,9 @@ AI 按 PRD 规范评审，门禁通过后登记产品负责人的批准。只想
 /implement TASK-002     # 或单独执行一项
 ```
 
-拆任务时实际准备workspace Python验收脚本及数据初始化清理代码，Markdown记录场景和入口。实施时在业务仓库用快速单元测试推进 `tdd`，默认命令不执行待实现的workspace验收。应用迁移和就绪后创建场景数据，完成实现再明确执行当前TASK验收并清理；必要内部集成和人工检查保留。`code-review`核对脚本变化及逐项证据，记录脚本workspace版本与业务被测版本。不要求测试基线或预先独立提交。实现与验收分开，受阻记录原因和恢复条件，继续独立工作。推送和创建 PR 由人类另行授权。具体字段及示例见[任务拆解规范](standards/30-任务拆解规范.md)。
+拆任务时由 AI 提出验收方式，在人工确认任务清单时确认。简单任务可复用代码评审或现有单元测试，视觉与体验按需人工确认，不强制新增脚本。实现阶段按行为和风险推进 `tdd`，验收前准备所选方式需要的脚本或固定步骤，完成后记录实际证据与被测版本。脚本变化需说明原因，调整方式不能降低已确认标准。
+
+人工在实施前提供环境与凭证，TRD 统一记录环境变量和 Java/Python 配置映射。AI 检查环境，在已有授权内启动本地服务。同一环境根因最多排查 3 次、累计 15 分钟，先到即停；复用共享阻塞记录，有新证据再检查。实现与验收分开，受阻时继续独立任务，依赖验收结论的任务暂停；整体验收不能标通过。推送和创建 PR 由人类另行授权。具体字段及示例见[任务拆解规范](standards/30-任务拆解规范.md)。
 
 ### 3.7 随时查看进度
 
@@ -124,9 +126,9 @@ AI 按 PRD 规范评审，门禁通过后登记产品负责人的批准。只想
 |---|---|---|---|
 | 定需求 | `/write-prd`、`/prd-review` | `docs/prd/PRD-*.md` | 无未关闭的待确认事项，FR 及验收标准齐全，产品负责人批准 |
 | 定方案 | `/write-trd`、`/trd-review` | `docs/trd/TRD-*.md` | 关联一份 PRD，`repos` 已登记，FR 被 TD 覆盖，技术负责人批准 |
-| 排任务 | `/to-task` | `tasks/<TRD-ID>-tasks.md` | TD 覆盖、依赖闭合，逐项场景明确，workspace脚本及数据初始化清理已准备 |
+| 排任务 | `/to-task` | `tasks/<TRD-ID>-tasks.md` | TD 覆盖、依赖闭合，逐项验收方式、预期结果和证据要求明确，数据按需规划 |
 | 备仓库 | `/repo-sync`、`/init-project` | `repos/<仓库名>/` | 新仓库构建通过并完成首次提交 |
-| 写代码 | `/implement` | 业务提交、workspace验收脚本与逐项证据 | 实现及必要评审完成，验收通过或受阻原因及恢复条件明确 |
+| 写代码 | `/implement` | 业务提交、按需验收材料与逐项证据 | 实现及必要评审完成，验收通过或受阻原因及恢复条件明确 |
 
 审批由人类决定。评审技能只能登记已确认的批准，不能修改已批准的正文。终端中的人工操作：
 
@@ -142,7 +144,7 @@ python3 scripts/vibe.py reopen PRD-001 --reason "原因" # 重新打开已批准
 python3 scripts/vibe.py status                # 项目状态与待审批
 python3 scripts/vibe.py lint                  # 校验所有文档
 python3 scripts/vibe.py tickets TRD-001       # 任务覆盖、可开工项与验收状态
-python3 scripts/vibe.py task-check TASK-001 --phase prepared # 核对workspace脚本与数据代码
+python3 scripts/vibe.py task-check TASK-001 --phase prepared # 验收前按所选方式核对准备，非开工前提
 python3 scripts/vibe.py task-check TASK-001 --phase delivery # 检查交付证据
 python3 scripts/vibe.py task-acceptance TASK-001 --result "补验结果" # Done 后补验
 python3 scripts/vibe.py trace                 # 需求、设计与任务关联

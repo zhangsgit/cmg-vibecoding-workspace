@@ -43,9 +43,9 @@ def wait_ready(config):
 
 def prepare(config, state):
     """按真实接口或隔离库创建数据，逐项将已创建ID写入state供失败清理。"""
-    raise NotImplementedError("拆任务时按场景实现数据创建，不得向生产库写入")
+    raise NotImplementedError("实施时按场景需要实现数据创建，不得向生产库写入")
 
 
 def cleanup(config, state):
     """只清理state中本次拥有的数据，创建到一半失败时同样可以调用。"""
-    raise NotImplementedError("拆任务时按依赖顺序实现清理；失败须有明确错误")
+    raise NotImplementedError("实施时按依赖顺序实现清理；失败须有明确错误")
