@@ -18,7 +18,8 @@
     ],
     "deny": [
       "Bash(python3 scripts/vibe.py approve*)",
-      "Bash(python3 scripts/vibe.py reopen*)",
+      "Bash(python3 scripts/vibe.py reopen)",
+      "Bash(python3 scripts/vibe.py reopen *)",
       "Bash(git push --force*)",
       "Bash(git push -f*)"
     ]

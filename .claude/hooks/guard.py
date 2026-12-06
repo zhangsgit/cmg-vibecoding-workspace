@@ -3,7 +3,7 @@
 
 拦截规则：
 1. Agent 不得把任何文档的 status 改为 Approved，不得修改 approvers；
-2. Agent 不得直接修改已 Approved 的文档（需人类执行 vibe.py reopen）；
+2. Agent 不得直接修改已 Approved 的文档（需通过终端 reopen 或聊天确认入口重新打开）；
 3. Agent 不得执行 vibe.py approve / reopen，也不得用 shell 命令写入 "status: Approved"。
 
 拦截时向 stderr 输出原因并以退出码 2 结束（Claude Code 与 Codex 都会阻止该工具调用并把原因反馈给 Agent）。
@@ -21,7 +21,7 @@ import re
 import sys
 from pathlib import Path
 
-APPROVE_CMD_RE = re.compile(r"vibe\.py['\"]?\s+(?:--root\s+\S+\s+)?(approve|reopen)\b")
+APPROVE_CMD_RE = re.compile(r"vibe\.py['\"]?\s+(?:--root\s+\S+\s+)?(approve|reopen)(?![\w-])")
 APPROVED_TEXT_RE = re.compile(r"status:\s*Approved")
 WRITE_CMD_RE = re.compile(r"sed\s+-i|perl\s+-\w*i|>|\btee\b|\bpython|\bawk\b|\bcp\b|\bmv\b")
 EDIT_TOOLS = {"Edit", "MultiEdit", "Write"}
@@ -32,8 +32,8 @@ PATCH_MOVE_RE = re.compile(r"^\*\*\* Move to: (.+?)\s*$")
 MSG_APPROVE = ("⛔ 审批权在人：Agent 不能把文档改为 Approved 或修改 approvers。"
                "请把文档状态改为 InReview，并提示人类执行：python3 scripts/vibe.py approve <ID> --by <姓名>")
 MSG_APPROVED_DOC = ("⛔ {name} 已是 Approved 状态，禁止直接修改。请向人类说明变更理由，"
-                    "由人类执行：python3 scripts/vibe.py reopen <ID> --reason \"...\" 后再修改。")
-MSG_CMD = "⛔ vibe.py approve / reopen 以及写入 \"status: Approved\" 的命令只能由人类在终端执行。"
+                    "由人类执行：python3 scripts/vibe.py reopen <ID> --reason \"...\"，或按文档通用规范取得聊天确认并通过 review-reopen 重新打开后再修改。")
+MSG_CMD = "⛔ vibe.py approve / reopen 以及写入 \"status: Approved\" 的命令只能由人类在终端执行；聊天确认须使用专用的 review-approve / review-reopen 入口。"
 
 
 def _meta(text: str) -> dict:

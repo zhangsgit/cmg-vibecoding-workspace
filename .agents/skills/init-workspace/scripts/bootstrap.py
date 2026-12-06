@@ -16,7 +16,7 @@ import tempfile
 from urllib.parse import urlsplit
 
 DEFAULT_SOURCE = "https://github.com/zhangsgit/cmg-vibecoding-workspace.git"
-DEFAULT_VERSION = "2.2.0"
+DEFAULT_VERSION = "2.3.0"
 
 
 class BootstrapError(Exception):

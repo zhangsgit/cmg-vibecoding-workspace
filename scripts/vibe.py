@@ -15,6 +15,8 @@
     python3 scripts/vibe.py status [--brief]
     python3 scripts/vibe.py approve TRD-001 --by 张三        # 仅限人类在终端执行
     python3 scripts/vibe.py reopen PRD-001 --reason "原因"   # 仅限人类在终端执行
+    python3 scripts/vibe.py reopen-info PRD-001 --reason "原因"  # 展示聊天确认对象
+    python3 scripts/vibe.py review-reopen PRD-001 --by 张三 --version 1.0 --reason "原因" --snapshot <指纹>
     python3 scripts/vibe.py repos sync [backend ...] [--all]   # 批量克隆 / 更新业务仓库
     python3 scripts/vibe.py repos status                       # 各业务仓库分支与改动
     python3 scripts/vibe.py repos lock [--release REL-001]     # 发布时锁定各仓库提交到 repos.lock
@@ -915,17 +917,61 @@ def _bump(version: str) -> str:
     return f"{m.group(1)}.{int(m.group(2)) + 1}" if m else "1.1"
 
 
+def reopen_info(root: Path, doc_id: str, reason: str) -> tuple[Doc, str, str, str]:
+    """绑定负责人、原文和变更原因，供主会话展示并取得本次 reopen 确认。"""
+    doc = _get(root, doc_id)
+    keys = {"PRD": "approver_G1", "TRD": "approver_G3"}
+    if doc.type not in keys:
+        raise VibeError("聊天 reopen 仅支持 PRD 和 TRD")
+    if doc.status != "Approved":
+        raise VibeError(f"{doc_id} 当前状态为 {doc.status}，只有 Approved 文档需要 reopen")
+    key = keys[doc.type]
+    by = project_value(root, key)
+    if (not by or by in ("产品负责人", "技术负责人")
+            or re.search(r"[,\[\]#|]", by) or any(ord(c) < 32 for c in by)):
+        raise VibeError(f"请在 config/project.yaml 的 {key} 填写实际审批人姓名或账号")
+    if not reason.strip() or "|" in reason or any(ord(c) < 32 for c in reason):
+        raise VibeError("必须用 --reason 提供非空的单行变更原因，且不能包含表格分隔符或控制字符")
+    version = str(doc.meta.get("version") or "未声明版本")
+    if version != "未声明版本" and not re.fullmatch(r"\d+\.\d+", version):
+        raise VibeError(f"{doc_id} 当前版本 {version} 无法递增，请先由人类核对版本格式")
+    # reopen 用于修订已批准文档，不要求旧内容满足升级后的送审门禁。
+    # 原因也进入指纹，避免沿用一次确认执行另一项变更。
+    payload = ["review-reopen", by, version, reason, doc.text]
+    snapshot = hashlib.sha256("\0".join(payload).encode("utf-8")).hexdigest()
+    return doc, by, version, snapshot
+
+
+def review_reopen(root: Path, doc_id: str, by: str, version: str, reason: str, snapshot: str) -> None:
+    """登记当前聊天中的明确确认，验证内容未变化后重新打开文档。"""
+    doc, expected_by, current_version, current_snapshot = reopen_info(root, doc_id, reason)
+    if by != expected_by:
+        raise VibeError(f"{doc_id} 的确认人须为项目配置中的 {expected_by}")
+    if version != current_version:
+        raise VibeError(f"{doc_id} 当前版本为 {current_version}，请重新展示并确认")
+    if snapshot != current_snapshot:
+        raise VibeError(f"{doc_id}、负责人或变更原因已变化，请重新展示并确认")
+    _record_reopen(doc, reason, by=by, original_version=version)
+
+
 def reopen(root: Path, doc_id: str, reason: str) -> None:
+    """保留人类在终端重新打开已批准文档的原有入口。"""
     doc = _get(root, doc_id)
     if doc.status != "Approved":
         raise VibeError(f"{doc_id} 当前状态为 {doc.status}，只有 Approved 文档需要 reopen")
     if not reason.strip():
         raise VibeError("必须用 --reason 说明变更原因")
+    _record_reopen(doc, reason)
+
+
+def _record_reopen(doc: Doc, reason: str, *, by: str = "", original_version: str = "") -> None:
+    """切回草稿并记录变更；聊天入口同时保留确认人和原版本。"""
     ver = _bump(str(doc.meta.get("version", "1.0")))
     text = set_meta(doc.text, "status", "Draft")
     text = set_meta(text, "version", ver)
     text = set_meta(text, "updated", today())
-    row = f"| {today()} | {ver} | reopen：{reason.strip()} | 待评估下游影响 |"
+    confirmation = f"（确认人：{by}；原版本：{original_version}）" if by else ""
+    row = f"| {today()} | {ver} | reopen：{reason.strip()}{confirmation} | 待评估下游影响 |"
     if "## 变更记录" not in text:
         text = text.rstrip("\n") + "\n\n## 变更记录\n\n| 日期 | 版本 | 变更 | 影响 |\n|---|---|---|---|"
     text = text.rstrip("\n") + "\n" + row + "\n"
@@ -1500,6 +1546,15 @@ def main(argv=None) -> int:
     p.add_argument("id")
     p.add_argument("--by", required=True)
     p.add_argument("--snapshot", required=True)
+    p = sub.add_parser("reopen-info", help="查看聊天 reopen 的负责人、版本和确认指纹")
+    p.add_argument("id")
+    p.add_argument("--reason", required=True)
+    p = sub.add_parser("review-reopen", help="登记负责人在聊天中明确确认的 reopen")
+    p.add_argument("id")
+    p.add_argument("--by", required=True)
+    p.add_argument("--version", required=True)
+    p.add_argument("--reason", required=True)
+    p.add_argument("--snapshot", required=True)
     p = sub.add_parser("reopen", help="【仅人类】重新打开已批准文档")
     p.add_argument("id")
     p.add_argument("--reason", required=True)
@@ -1643,6 +1698,16 @@ def main(argv=None) -> int:
         elif args.cmd == "review-approve":
             review_approve(root, args.id, args.by, args.snapshot)
             print(f"✅ {args.id} 已批准（审批人：{args.by}）")
+        elif args.cmd == "reopen-info":
+            doc, by, version, snapshot = reopen_info(root, args.id, args.reason)
+            print(f"文档 {doc.id} {doc.meta['title']}（版本 {version}）")
+            print(f"确认人 {by}")
+            print(f"变更原因 {args.reason}")
+            print("重新打开后将变为 Draft 并递增版本；需评估下游影响并重新审批")
+            print(f"确认指纹 {snapshot}")
+        elif args.cmd == "review-reopen":
+            review_reopen(root, args.id, args.by, args.version, args.reason, args.snapshot)
+            print(f"↩️  {args.id} 已重新打开为 Draft（确认人：{args.by}，原版本：{args.version}），请评估下游影响")
         elif args.cmd == "reopen":
             reopen(root, args.id, args.reason)
             print(f"↩️  {args.id} 已重新打开为 Draft，请通知下游评估影响")

@@ -423,6 +423,83 @@ class ApproveReopenTest(Base):
         with self.assertRaises(vibe.VibeError):
             vibe.approve(self.tmp, "TASK-001", "x")
 
+    def reopen_args(self, ident="PRD-001", reason="补充超时规则"):
+        info = self.review_cli("reopen-info", ident, "--reason", reason)
+        self.assertEqual(info.returncode, 0, info.stderr)
+        snapshot = info.stdout.splitlines()[-1].split()[-1]
+        return ["review-reopen", ident, "--by", "张三" if ident.startswith("PRD") else "李四",
+                "--version", "未声明版本", "--reason", reason, "--snapshot", snapshot]
+
+    def test_chat_reopen_records_confirmed_decision_and_preserves_approval_history(self):
+        self.write("config/project.yaml", "approver_G1: 张三\napprover_G3: 李四\n")
+        for ident, path in [("PRD-001", self.prd()), ("TRD-001", self.trd(status="Approved", approvers=("李四",)))]:
+            with self.subTest(ident=ident):
+                original = path.read_text(encoding="utf-8")
+                args = self.reopen_args(ident)
+                self.assertEqual(path.read_text(encoding="utf-8"), original)
+                result = self.review_cli(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                text = path.read_text(encoding="utf-8")
+                meta, _ = vibe.parse_front_matter(text)
+                self.assertEqual(meta["status"], "Draft")
+                self.assertEqual(meta["version"], "1.1")
+                self.assertIn("补充超时规则", text)
+                self.assertIn("原版本：未声明版本", text)
+                self.assertIn("确认人：" + args[3], text)
+                self.assertEqual(meta["approvers"], vibe.parse_front_matter(original)[0]["approvers"])
+                self.assertNotEqual(self.review_cli(*args).returncode, 0)
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+    def test_chat_reopen_rejects_changed_identity_version_reason_or_snapshot_without_writes(self):
+        self.write("config/project.yaml", "approver_G1: 张三\n")
+        path = self.prd()
+        original = path.read_text(encoding="utf-8")
+        args = self.reopen_args()
+        for option, value in [("--by", "李四"), ("--version", "1.0"),
+                              ("--reason", "修改分页规则"), ("--snapshot", "stale")]:
+            with self.subTest(option=option):
+                changed = args.copy()
+                changed[changed.index(option) + 1] = value
+                self.assertNotEqual(self.review_cli(*changed).returncode, 0)
+                self.assertEqual(path.read_text(encoding="utf-8"), original)
+        for text in [original + "\n正文有更新\n", vibe.set_meta(original, "version", "2.0")]:
+            path.write_text(text, encoding="utf-8")
+            self.assertNotEqual(self.review_cli(*args).returncode, 0)
+            self.assertEqual(path.read_text(encoding="utf-8"), text)
+        path.write_text(original, encoding="utf-8")
+        self.write("config/project.yaml", "approver_G1: 王五\n")
+        self.assertNotEqual(self.review_cli(*args).returncode, 0)
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_chat_reopen_supports_declared_version_without_requiring_old_gate_to_pass(self):
+        self.write("config/project.yaml", "approver_G1: 张三\n")
+        path = self.prd(tbd="| TBD-001 | 待修改 | 产品 | Open | |")
+        path.write_text(vibe.set_meta(path.read_text(), "version", "2.3"), encoding="utf-8")
+        args = self.reopen_args()
+        args[args.index("--version") + 1] = "2.3"
+        result = self.review_cli(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(vibe.parse_front_matter(path.read_text())[0]["version"], "2.4")
+        self.assertIn("原版本：2.3", path.read_text())
+
+    def test_chat_reopen_rejects_missing_owner_invalid_reason_state_type_and_version(self):
+        path = self.prd()
+        original = path.read_text()
+        for config in ["", "approver_G1: 产品负责人\n", "approver_G1: 张三|冒名\n"]:
+            self.write("config/project.yaml", config)
+            result = self.review_cli("reopen-info", "PRD-001", "--reason", "变更")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(path.read_text(), original)
+        self.write("config/project.yaml", "approver_G1: 张三\n")
+        for reason in ["", "  ", "变更\n伪造记录", "变更|伪造列"]:
+            self.assertNotEqual(self.review_cli("reopen-info", "PRD-001", "--reason", reason).returncode, 0)
+            self.assertEqual(path.read_text(), original)
+        for field, value in [("status", "Draft"), ("status", "InReview"), ("type", "TEST"), ("version", "bad")]:
+            text = vibe.set_meta(original, field, value)
+            path.write_text(text, encoding="utf-8")
+            self.assertNotEqual(self.review_cli("reopen-info", "PRD-001", "--reason", "变更").returncode, 0)
+            self.assertEqual(path.read_text(), text)
+
     def test_reopen(self):
         p = self.prd()
         vibe.reopen(self.tmp, "PRD-001", "补充超时规则")

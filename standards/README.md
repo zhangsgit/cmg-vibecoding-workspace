@@ -79,11 +79,11 @@ Codex 中把 `/` 替换为美元符号。历史文档可继续读取和校验。
 
 通过 `npx skills add` 安装用户级 `init-workspace`，在 Codex 打开新项目的空目录后调用 `$init-workspace <业务描述>`。入口自带启动脚本，自动获取固定发布版本，确认项目资料后原地生成并提交，继续在当前目录写 PRD。无需手工 clone 框架和切换项目。
 
-安装需要 Node.js 22.20+ 和可用的 Git；初始化需要 Python 3.9+ 与 Git。发布 `v2.2.0` 标签后执行：
+安装需要 Node.js 22.20+ 和可用的 Git；初始化需要 Python 3.9+ 与 Git。发布 `v2.3.0` 标签后执行：
 
 ```sh
 npx skills add \
-  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.2.0/.agents/skills/init-workspace \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.3.0/.agents/skills/init-workspace \
   -g -a codex
 ```
 
@@ -178,6 +178,8 @@ python3 scripts/vibe.py status                       # 项目状态和待审批
 python3 scripts/vibe.py gate PRD-001                 # 门禁检查
 python3 scripts/vibe.py approve PRD-001 --by 张三     # 审批（仅人类）
 python3 scripts/vibe.py reopen PRD-001 --reason "…"  # 重新打开已批准文档（仅人类）
+python3 scripts/vibe.py reopen-info PRD-001 --reason "原因" # 聊天确认前展示负责人、版本和指纹
+python3 scripts/vibe.py review-reopen PRD-001 --by 张三 --version 1.0 --reason "原因" --snapshot <指纹> # 负责人明确确认后由 AI 登记
 python3 scripts/vibe.py gate TRD-001 --ready         # 检查能否开始编排任务
 python3 scripts/vibe.py init-project TRD-001 --check # 预检新建仓库
 python3 scripts/vibe.py tickets TRD-001               # 检查任务覆盖、依赖和验收状态

@@ -1,5 +1,7 @@
 """guard.py（PreToolUse hook）单元测试。"""
 import importlib.util
+import fnmatch
+import json
 import shutil
 import sys
 import tempfile
@@ -88,6 +90,25 @@ class GuardTest(unittest.TestCase):
                     "cd /x && python3 scripts/vibe.py --root . reopen PRD-002 --reason y",
                     "sed -i '' 's/status: Draft/status: Approved/' docs/prd/PRD-001.md"]:
             self.assertIsNotNone(guard.check(self.ev("Bash", command=cmd), self.tmp), cmd)
+
+    def test_chat_reopen_entry_allowed_but_direct_reopen_stays_blocked(self):
+        for cmd in ['python3 scripts/vibe.py reopen-info PRD-002 --reason "补充规则"',
+                    'python3 scripts/vibe.py review-reopen PRD-002 --by 张三 --version 1.0 --reason 补充规则 --snapshot abc']:
+            self.assertIsNone(guard.check(self.ev("Bash", command=cmd), self.tmp), cmd)
+        self.assertIsNotNone(guard.check(self.ev("Bash", command="python3 scripts/vibe.py reopen PRD-002 --reason 变更"), self.tmp))
+
+    def test_permission_denies_direct_reopen_without_blocking_chat_commands(self):
+        settings = json.loads((ROOT / ".claude/settings.json").read_text())
+        bash_denies = [item[5:-1] for item in settings["permissions"]["deny"] if item.startswith("Bash(")]
+        cases = {
+            "python3 scripts/vibe.py reopen": True,
+            "python3 scripts/vibe.py reopen PRD-002 --reason 变更": True,
+            "python3 scripts/vibe.py reopen-info PRD-002 --reason 变更": False,
+            "python3 scripts/vibe.py review-reopen PRD-002 --by 张三 --version 1.0 --reason 变更 --snapshot abc": False,
+        }
+        for command, denied in cases.items():
+            with self.subTest(command=command):
+                self.assertEqual(any(fnmatch.fnmatchcase(command, pattern) for pattern in bash_denies), denied)
 
     def test_bash_lint_allowed(self):
         for cmd in ["python3 scripts/vibe.py lint", "python3 scripts/vibe.py gate PRD-001", "git status",

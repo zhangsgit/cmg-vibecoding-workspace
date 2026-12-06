@@ -29,11 +29,11 @@ Claude Code 与 Codex 共用同一套规范、Agent 和 Skills。Claude Code 用
 3. 按提示确认名称、简介、两位负责人和当前目录。入口检查 Python 与 Git，自动缓存确定的框架发布版本，在当前目录创建工作区并完成首次本地提交。
 4. 在当前项目继续 `$write-prd`。新工作区自带后续研发 Skills，初始化入口只安装在用户级目录。加入已有项目时，直接打开团队提供的 hub。
 
-发布 `v2.2.0` 标签后，执行以下命令安装到用户级目录，供 Codex 使用：
+发布 `v2.3.0` 标签后，执行以下命令安装到用户级目录，供 Codex 使用：
 
 ```sh
 npx skills add \
-  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.2.0/.agents/skills/init-workspace \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.3.0/.agents/skills/init-workspace \
   -g -a codex
 ```
 
@@ -136,6 +136,8 @@ AI 按 PRD 规范评审，门禁通过后登记产品负责人的批准。只想
 python3 scripts/vibe.py gate PRD-001                  # 送审前检查
 python3 scripts/vibe.py approve PRD-001 --by 张三      # 审批（仅人类）
 python3 scripts/vibe.py reopen PRD-001 --reason "原因" # 重新打开已批准文档（仅人类）
+python3 scripts/vibe.py reopen-info PRD-001 --reason "原因" # 聊天确认前展示负责人、版本和指纹
+python3 scripts/vibe.py review-reopen PRD-001 --by 张三 --version 1.0 --reason "原因" --snapshot <指纹> # 负责人明确确认后由 AI 登记
 ```
 
 ## 5. 常用命令
