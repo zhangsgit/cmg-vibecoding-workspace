@@ -10,11 +10,11 @@ argument-hint: [业务需求、项目名称或英文标识]
 
 ## 安装入口
 
-用户级安装统一使用 `npx skills add`，安装需要 Node.js 22.20+ 和可用的 Git。发布 `v2.3.0` 标签后，Codex 用户执行：
+用户级安装统一使用 `npx skills add`，安装需要 Node.js 22.20+ 和可用的 Git。发布 `v2.3.1` 标签后，Codex 用户执行：
 
 ```sh
 npx skills add \
-  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.3.0/.agents/skills/init-workspace \
+  https://github.com/zhangsgit/cmg-vibecoding-workspace/tree/v2.3.1/.agents/skills/init-workspace \
   -g -a codex
 ```
 
@@ -46,7 +46,7 @@ npx skills add \
 python3 '/本次加载的Skill目录/scripts/bootstrap.py' '/目标目录' --check
 ```
 
-缺 Python 或 Git 时报告具体工具，取得用户同意后协助安装；有 Homebrew 时可以使用，否则引导使用 Python 官方安装包或 Apple 命令行工具。不要擅自修改全局环境。安装后在原 Shell 重新检查，再继续原任务。缺少 Git 提交身份时提示用户按自己的配置方式设置，不代填身份或关闭签名要求。
+缺 Python 或 Git 时报告具体工具，取得用户同意后协助安装；有 Homebrew 时可以使用，否则引导使用 Python 官方安装包或 Apple 命令行工具。不要擅自修改全局环境。安装后在原 Shell 重新检查，再继续原任务。缺少 Git 提交身份时提示用户按自己的配置方式设置，不代填身份。首次提交先沿用当前签名配置；仅遇到签名失败时，用命令级 `-c commit.gpgsign=false` 重试一次，不修改全局或仓库配置，不让签名服务故障阻塞初始化。其他提交错误仍报告，重试失败时保留错误原因。
 
 ## 初始化
 

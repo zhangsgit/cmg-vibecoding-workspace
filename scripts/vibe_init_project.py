@@ -13,6 +13,8 @@ import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
+from vibe_git import commit
+
 
 class InitError(Exception):
     """工程初始化条件不满足。"""
@@ -64,7 +66,8 @@ class ProjectSeed:
 
 
 def _git(cwd: Path, *args: str, label: str, allow_failure: bool = False) -> bytes:
-    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True)
+    result = (commit(cwd, *args[1:]) if args and args[0] == "commit"
+              else subprocess.run(["git", *args], cwd=cwd, capture_output=True))
     if result.returncode and not allow_failure:
         raise InitError(f"{label}失败：{result.stderr.decode(errors='replace').strip()}")
     return result.stdout if result.returncode == 0 else b""

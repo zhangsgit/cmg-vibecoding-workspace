@@ -1,9 +1,11 @@
 """新建工程入口的 Git 集成测试。"""
 
+import os
 import shutil
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 from test_vibe import Base, ROOT, git, isolate_git, vibe
 
@@ -54,6 +56,17 @@ class InitProjectTest(Base):
             [sys.executable, str(ROOT / "scripts/vibe.py"), "--root", str(self.tmp),
              "init-project", "TRD-001", *args], capture_output=True, text=True,
         )
+
+    def test_signing_failure_still_creates_initial_project_commit(self):
+        with patch.dict(os.environ, {
+            "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "true",
+            "GIT_CONFIG_KEY_1": "gpg.program", "GIT_CONFIG_VALUE_1": "false",
+        }):
+            result = self.run_init()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("签名失败", result.stderr)
+        self.assertEqual(git(self.local_back, "rev-list", "--count", "HEAD"), "1")
+        self.assertNotIn("gpgsign", (self.local_back / ".git/config").read_text())
 
     def test_mixed_trd_initializes_only_empty_repo_and_can_retry(self):
         # 已有一个干净的空克隆也可以直接使用。

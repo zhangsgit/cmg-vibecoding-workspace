@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import vibe
 import vibe_framework
+from vibe_git import commit
 
 
 INITIALIZING = ".vibe-initializing"
@@ -26,7 +27,8 @@ class WorkspaceError(Exception):
 
 def git(root: Path, *args: str, check: bool = True) -> str:
     """在指定目录运行 Git，并保留可用于排查的错误原因。"""
-    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    result = (commit(root, *args[1:], text=True) if args and args[0] == "commit"
+              else subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True))
     if result.returncode and check:
         raise WorkspaceError(f"Git {args[0]} 失败（{root}）：{result.stderr.strip()}")
     return result.stdout.strip() if result.returncode == 0 else ""

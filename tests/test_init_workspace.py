@@ -132,13 +132,14 @@ class InitWorkspaceTests(unittest.TestCase):
         self.assertEqual(list(self.target.iterdir()), [])
         self.assertEqual(list(self.directory.iterdir()), [self.target])
 
-    def test_failed_commit_preserves_signing_requirement_and_leaves_no_target(self):
+    def test_failed_signing_falls_back_without_changing_signing_configuration(self):
         self.env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="commit.gpgsign", GIT_CONFIG_VALUE_0="true",
                         GIT_CONFIG_KEY_1="gpg.program", GIT_CONFIG_VALUE_1="false")
-        result = self.initialize(check=False)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Git commit 失败", result.stderr)
-        self.assertEqual(list(self.directory.iterdir()), [])
+        result = self.initialize()
+        self.assertIn("签名失败", result.stderr)
+        self.assertEqual(self.git("rev-list", "--count", "HEAD"), "1")
+        self.assertEqual(self.git("log", "-1", "--format=%G?"), "N")
+        self.assertNotIn("gpgsign", (self.target / ".git/config").read_text())
 
     def test_interrupted_copy_is_not_reported_as_existing_workspace(self):
         self.initialize()
